@@ -27,6 +27,19 @@ static BOOLEAN AiReadParameter(WDFDRIVER Driver, PCWSTR Name, BOOLEAN Default)
     return value == 0 ? FALSE : TRUE;
 }
 
+/*
+ * The VHF keyboard and touchpad live as long as this device (vhf_frontend_avhd.c):
+ * Microsoft's VhfDelete page recommends deleting them from the cleanup
+ * callback, where no PnP or power transition of this device is in progress.
+ */
+VOID AiAvhdEvtDeviceCleanup(WDFOBJECT Object)
+{
+    PAI_DEVICE_CONTEXT context = AiGetDeviceContext((WDFDEVICE)Object);
+
+    PAGED_CODE();
+    AiVhfFrontendStop(context);
+}
+
 NTSTATUS AppleInputCreateDevice(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS callbacks;
@@ -50,12 +63,15 @@ NTSTATUS AppleInputCreateDevice(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &callbacks);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, AI_DEVICE_CONTEXT);
+    attributes.EvtCleanupCallback = AiAvhdEvtDeviceCleanup;
     status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
     if (!NT_SUCCESS(status))
         return status;
 
     context = AiGetDeviceContext(device);
     context->Device = device;
+    KeInitializeSpinLock(&context->AvhdRegisterLock);
+    context->TrackpadLastReportEmpty = TRUE;
     context->KeyboardVhfState = AiVhfAbsent;
     context->TrackpadVhfState = AiVhfAbsent;
     context->Diagnostics.Version = AI_DIAGNOSTIC_SNAPSHOT_VERSION_4;
@@ -170,12 +186,18 @@ NTSTATUS AppleInputEvtDeviceReleaseHardware(WDFDEVICE Device,
                                              WDFCMRESLIST Translated)
 {
     PAI_DEVICE_CONTEXT context = AiGetDeviceContext(Device);
+    PUCHAR registers;
+    KIRQL old_irql;
 
     UNREFERENCED_PARAMETER(Translated);
     AiTransportStop(context);
-    if (context->AvhdRegisters)
-        MmUnmapIoSpace(context->AvhdRegisters, context->MemoryLength[0]);
+    /* The keyboard LED callback (VHF, any time) checks the mapping under this lock. */
+    KeAcquireSpinLock(&context->AvhdRegisterLock, &old_irql);
+    registers = context->AvhdRegisters;
     context->AvhdRegisters = NULL;
+    KeReleaseSpinLock(&context->AvhdRegisterLock, old_irql);
+    if (registers)
+        MmUnmapIoSpace(registers, context->MemoryLength[0]);
     context->ResourcesValidated = FALSE;
     return STATUS_SUCCESS;
 }

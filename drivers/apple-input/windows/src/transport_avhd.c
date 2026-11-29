@@ -6,9 +6,10 @@
  *   keyboard  : MTP keyboard reports are plain HID input reports for the
  *               descriptor m1n1 received in the DockChannel INIT event; they
  *               go to the keyboard VHF unchanged.
- *   trackpad  : MTP report 0x75 is the J313 SPI trackpad report without its
- *               8-byte mouse prefix. ai_mtp_trackpad_to_spi() restores the
- *               prefix and the J313 decoder/tracker/PTP encoder run as-is.
+ *   trackpad  : MTP report 0x75 (struct tp_header + n * struct tp_finger,
+ *               Linux hid-magicmouse.c) goes to the J613 pipeline
+ *               (trackpad_pipeline.c: native decode, contact tracking with
+ *               palm confidence, Precision Touchpad or mouse report).
  *   dimensions: AVHD DIMS = multi-touch feature report 0xd9 body, parsed by
  *               the J313 axis code via ai_mtp_dimensions_parse().
  *
@@ -17,6 +18,12 @@
  *   SpiTransferCount     reports read from the AVHD window
  *   FragmentFailureCount m1n1 RX_DROPS (queue overflow inside the hypervisor)
  *   PacketCrcFailureCount reports with a bad length/interface
+ *
+ * Power: Dx (AiTransportStop) reports every key, contact and button up and
+ * leaves the VHF devices in place; D0 (AiTransportStart) discards reports
+ * m1n1 queued while Windows was not listening (they describe key and finger
+ * state from before the transition and would replay as phantom input) and
+ * restores the keyboard LEDs.
  */
 #include "apple_input_device.h"
 #include "apple_input_avhd.h"
@@ -26,9 +33,10 @@
 #define AI_AVHD_POLL_STARTUP_MS 100u
 #define AI_AVHD_POLL_STEADY_MS 500u
 #define AI_AVHD_REPORT_MAX 1024u
+/* m1n1 queues at most VHID_KBD_SLOTS + VHID_MT_SLOTS (64) reports. */
+#define AI_AVHD_STALE_DISCARD_MAX 256u
 
 static UCHAR g_AiAvhdReport[AI_AVHD_REPORT_MAX];
-static UCHAR g_AiAvhdSpiReport[AI_AVHD_REPORT_MAX + AI_MTP_SPI_PREFIX_SIZE];
 static UCHAR g_AiAvhdDescriptor[AI_DESCRIPTOR_MAX];
 
 static VOID AiCounterIncrement(ULONGLONG *Counter)
@@ -40,6 +48,39 @@ static BOOLEAN AiAvhdOnline(PAI_DEVICE_CONTEXT Context)
 {
     return Context->AvhdRegisters && Context->HardwareStarted &&
            !Context->Stopping;
+}
+
+static ULONGLONG AiAvhdNowMs(VOID)
+{
+    LARGE_INTEGER frequency;
+    ULONGLONG count = (ULONGLONG)
+        KeQueryPerformanceCounter(&frequency).QuadPart;
+    ULONGLONG hz = (ULONGLONG)frequency.QuadPart;
+
+    if (!hz)
+        return 0;
+    return (count / hz) * 1000ull + ((count % hz) * 1000ull) / hz;
+}
+
+/*
+ * Keyboard LED output report byte from Windows (vhf_keyboard_avhd.c), any
+ * IRQL <= DISPATCH_LEVEL. AvhdRegisterLock keeps the page mapped
+ * (AppleInputEvtDeviceReleaseHardware unmaps under it). The value is kept
+ * and written again at the next D0 entry.
+ */
+VOID AiAvhdWriteKeyboardLeds(PAI_DEVICE_CONTEXT Context, UCHAR Leds)
+{
+    KIRQL old_irql;
+
+    if (!Context)
+        return;
+    KeAcquireSpinLock(&Context->AvhdRegisterLock, &old_irql);
+    Context->KeyboardLeds = Leds;
+    if (Context->AvhdRegisters && Context->HardwareStarted &&
+        !Context->Stopping &&
+        Context->AvhdVersion >= AI_AVHD_VERSION_KBD_LEDS)
+        AiAvhdWrite(Context, AI_AVHD_KBD_LEDS, Leds);
+    KeReleaseSpinLock(&Context->AvhdRegisterLock, old_irql);
 }
 
 /* TransportLock held. Load the keyboard descriptor once m1n1 reports it ready. */
@@ -107,7 +148,6 @@ static BOOLEAN AiAvhdRefreshReadiness(PAI_DEVICE_CONTEXT Context)
     ULONG status = AiAvhdRead(Context, AI_AVHD_STATUS);
     BOOLEAN keyboard_done = TRUE;
     BOOLEAN trackpad_done = TRUE;
-    NTSTATUS frontend;
 
     if (status & AI_AVHD_STATUS_KEYBOARD)
         AiAvhdLoadKeyboard(Context);
@@ -115,7 +155,8 @@ static BOOLEAN AiAvhdRefreshReadiness(PAI_DEVICE_CONTEXT Context)
         (AI_AVHD_STATUS_TRACKPAD | AI_AVHD_STATUS_DIMS))
         AiAvhdLoadTrackpad(Context);
 
-    if (Context->PublishKeyboard && Context->KeyboardVhfState != AiVhfRunning)
+    if (Context->PublishKeyboard && !Context->KeyboardPublicationFailed &&
+        Context->KeyboardVhfState != AiVhfRunning)
         keyboard_done = FALSE;
     if (Context->PublishTrackpad && !Context->TrackpadPublicationFailed &&
         Context->TrackpadInit.phase != AI_TRACKPAD_INIT_OFFLINE &&
@@ -123,15 +164,12 @@ static BOOLEAN AiAvhdRefreshReadiness(PAI_DEVICE_CONTEXT Context)
         trackpad_done = FALSE;
 
     if ((!keyboard_done && Context->Descriptors.keyboard.valid) ||
-        (!trackpad_done && Context->TrackpadInit.phase == AI_TRACKPAD_INIT_READY)) {
-        frontend = AiVhfFrontendStart(Context);
-        Context->Diagnostics.KeyboardVhfLastStatus = frontend;
-        if (!NT_SUCCESS(frontend))
-            AiCounterIncrement(&Context->Diagnostics.KeyboardVhfStartFailureCount);
-    }
+        (!trackpad_done && Context->TrackpadInit.phase == AI_TRACKPAD_INIT_READY))
+        (VOID)AiVhfFrontendPublish(Context, AiAvhdNowMs());
     Context->Diagnostics.FragmentFailureCount =
         AiAvhdRead(Context, AI_AVHD_RX_DROPS);
-    return (Context->KeyboardVhfState == AiVhfRunning || !Context->PublishKeyboard) &&
+    return (Context->KeyboardVhfState == AiVhfRunning || !Context->PublishKeyboard ||
+            Context->KeyboardPublicationFailed) &&
            (Context->TrackpadVhfState == AiVhfRunning || !Context->PublishTrackpad ||
             Context->TrackpadPublicationFailed ||
             Context->TrackpadInit.phase == AI_TRACKPAD_INIT_OFFLINE);
@@ -178,18 +216,11 @@ static VOID AiAvhdDispatchKeyboard(PAI_DEVICE_CONTEXT Context,
 static VOID AiAvhdDispatchTrackpad(PAI_DEVICE_CONTEXT Context,
                                    const UCHAR *Report, ULONG Length)
 {
-    size_t spi_length = 0;
-
     AiCounterIncrement(&Context->Diagnostics.TrackpadReportCount);
     /* Other multi-touch report IDs (status, etc.) are not touch frames. */
     if (Length == 0 || Report[0] != AI_MTP_TRACKPAD_REPORT_ID)
         return;
-    if (ai_mtp_trackpad_to_spi(Report, Length, g_AiAvhdSpiReport,
-                               sizeof(g_AiAvhdSpiReport), &spi_length) != AI_OK) {
-        AiCounterIncrement(&Context->Diagnostics.TrackpadReportRejectedCount);
-        return;
-    }
-    (VOID)AiTrackpadPipelineProcess(Context, g_AiAvhdSpiReport, spi_length);
+    (VOID)AiTrackpadPipelineProcessMtp(Context, Report, Length);
 }
 
 /* TransportLock held. Pop up to Budget reports; returns the number drained. */
@@ -285,13 +316,32 @@ VOID AiTrackpadInitTimer(WDFTIMER Timer)
     }
     AiDiagnosticsPublish(context);
     WdfWaitLockRelease(context->TransportLock);
+    /* Fast polling only while something is still coming up after D0 entry. */
     if (online && !context->Stopping)
         WdfTimerStart(context->TrackpadInitTimer, WDF_REL_TIMEOUT_IN_MS(
-            settled ? AI_AVHD_POLL_STEADY_MS : AI_AVHD_POLL_STARTUP_MS));
+            !settled && AiAvhdNowMs() - context->TransportStartMs <
+                AI_AVHD_STARTUP_WINDOW_MS ?
+            AI_AVHD_POLL_STARTUP_MS : AI_AVHD_POLL_STEADY_MS));
+}
+
+/* TransportLock held. Drop what m1n1 queued before this D0 entry. */
+static VOID AiAvhdDiscardStale(PAI_DEVICE_CONTEXT Context)
+{
+    ULONG discarded = 0;
+
+    while (discarded < AI_AVHD_STALE_DISCARD_MAX &&
+           AiAvhdRead(Context, AI_AVHD_RX_LEN) != 0u) {
+        AiAvhdWrite(Context, AI_AVHD_RX_POP, 1u);
+        discarded++;
+    }
+    Context->StaleReportsDiscarded += discarded;
 }
 
 NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
 {
+    KIRQL old_irql;
+    UCHAR leds;
+
     if (!Context || !Context->ResourcesValidated || !Context->AvhdRegisters)
         return STATUS_DEVICE_NOT_READY;
     WdfTimerStop(Context->TrackpadInitTimer, TRUE);
@@ -299,17 +349,42 @@ NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
     AI_MEMSET(&Context->Discovery, sizeof(Context->Discovery));
     AI_MEMSET(&Context->TrackpadInit, sizeof(Context->TrackpadInit));
     AI_MEMSET(&Context->TrackpadTracker, sizeof(Context->TrackpadTracker));
-    ai_descriptor_store_reset(&Context->Descriptors);
-    AI_MEMSET(&Context->KeyboardInputContract,
-              sizeof(Context->KeyboardInputContract));
+    ai_mtp_tracker_reset(&Context->MtpTracker);
+    ai_mtp_mouse_reset(&Context->MtpMouse);
+    Context->TrackpadLastReportEmpty = TRUE;
+    /*
+     * A keyboard VHF device from before Dx keeps the descriptor Windows
+     * already has; otherwise take m1n1's again.
+     */
+    if (Context->KeyboardVhfState != AiVhfRunning) {
+        ai_descriptor_store_reset(&Context->Descriptors);
+        AI_MEMSET(&Context->KeyboardInputContract,
+                  sizeof(Context->KeyboardInputContract));
+    } else {
+        Context->Discovery.phase = AI_DISCOVERY_READY;
+    }
+    Context->KeyboardPublicationFailed = FALSE;
+    Context->KeyboardVhfFailures = 0;
+    Context->KeyboardVhfRetryMs = 0;
+    Context->TrackpadVhfFailures = 0;
+    Context->TrackpadVhfRetryMs = 0;
+    Context->TransportStartMs = AiAvhdNowMs();
+    Context->AvhdVersion = AiAvhdRead(Context, AI_AVHD_VERSION);
+    AiAvhdDiscardStale(Context);
     RtlZeroMemory(&Context->Diagnostics, sizeof(Context->Diagnostics));
     Context->Diagnostics.Version = AI_DIAGNOSTIC_SNAPSHOT_VERSION_4;
     Context->Diagnostics.Size = sizeof(Context->Diagnostics);
     Context->TrackpadScanTime100us = 0;
     Context->TrackpadConsecutiveSubmissionFailures = 0;
     Context->TrackpadPublicationFailed = FALSE;
+    KeAcquireSpinLock(&Context->AvhdRegisterLock, &old_irql);
     Context->Stopping = FALSE;
     Context->HardwareStarted = TRUE;
+    leds = Context->KeyboardLeds;
+    KeReleaseSpinLock(&Context->AvhdRegisterLock, old_irql);
+    /* m1n1 keeps its own copy; this covers an m1n1 that started over. */
+    if (Context->AvhdVersion >= AI_AVHD_VERSION_KBD_LEDS)
+        AiAvhdWriteKeyboardLeds(Context, leds);
     AiCounterIncrement(&Context->Diagnostics.ResetCount);
     (VOID)AiAvhdRefreshReadiness(Context);
     /* Release an interrupt m1n1 may have raised before we were listening. */
@@ -321,16 +396,27 @@ NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
     return STATUS_SUCCESS;
 }
 
+/*
+ * Dx (and ReleaseHardware): stop listening and report everything up. The VHF
+ * devices stay until device cleanup (AiAvhdEvtDeviceCleanup).
+ */
 VOID AiTransportStop(PAI_DEVICE_CONTEXT Context)
 {
+    BOOLEAN was_started;
+    KIRQL old_irql;
+
     if (!Context)
         return;
+    KeAcquireSpinLock(&Context->AvhdRegisterLock, &old_irql);
+    was_started = Context->HardwareStarted;
     Context->Stopping = TRUE;
     Context->HardwareStarted = FALSE;
+    KeReleaseSpinLock(&Context->AvhdRegisterLock, old_irql);
     WdfTimerStop(Context->TrackpadInitTimer, TRUE);
     WdfWaitLockAcquire(Context->TransportLock, NULL);
+    if (was_started)
+        AiVhfFrontendQuiesce(Context);
     Context->TrackpadInit.phase = AI_TRACKPAD_INIT_IDLE;
-    AiVhfFrontendStop(Context);
     AiDiagnosticsPublish(Context);
     WdfWaitLockRelease(Context->TransportLock);
 }

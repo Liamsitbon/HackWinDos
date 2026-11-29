@@ -27,3 +27,172 @@ enum ai_status ai_mtp_trackpad_to_spi(const uint8_t *mtp, size_t length,
 /* Parse the 16 AVHD dimension bytes (feature report 0xd9 without its ID). */
 enum ai_status ai_mtp_dimensions_parse(const uint8_t dims[AI_MTP_DIMENSIONS_SIZE],
                                        struct ai_trackpad_dimensions *out);
+
+/*
+ * ---------------------------------------------------------------------------
+ * J613 native touch path (AppleMtpInput only; the J313 SPI build keeps
+ * ai_apple_trackpad_decode / ai_trackpad_tracker_update).
+ *
+ * Guest report format (AVHD RX_IFACE 1, unchanged since AVHD VERSION 1):
+ * HID input report 0x75 = struct tp_header (38 bytes, num_fingers at 22,
+ * buttons at 23) + num_fingers * struct tp_finger (30 bytes), as Linux
+ * drivers/hid/hid-magicmouse.c (magicmouse_raw_event_mtp) parses it. m1n1
+ * (dchid_mt_sanitize) trims spare finger slots and keeps buttons bit 0 only.
+ * Finger offsets below are relative to the start of struct tp_finger.
+ * ---------------------------------------------------------------------------
+ */
+#define AI_MTP_NFINGERS_OFFSET 22u
+#define AI_MTP_FINGER_SIZE 30u
+#define AI_MTP_MAX_FINGERS 11u          /* DCHID_MT_GUEST_FINGERS in m1n1 */
+#define AI_MTP_FINGER_ID 0u             /* contact_separator: constant per contact */
+#define AI_MTP_FINGER_HOVER 1u          /* enum tp_hover_state */
+#define AI_MTP_FINGER_TYPE 2u           /* 1 thumb, 2-5 fingertips, 7 palm */
+#define AI_MTP_FINGER_X 4u
+#define AI_MTP_FINGER_Y 6u
+#define AI_MTP_FINGER_TOUCH_MAJOR 18u
+#define AI_MTP_FINGER_TOUCH_MINOR 20u
+
+/* hid-magicmouse.c: only TP_HOVER_TOUCH_DOWN..TP_HOVER_LIFTING are touches. */
+#define AI_MTP_HOVER_TOUCH_DOWN 3u
+#define AI_MTP_HOVER_LIFTING 5u
+/* hid-magicmouse.c TP_CONTACT_TYPE_PALM: firmware palm classification. */
+#define AI_MTP_CONTACT_TYPE_PALM 7u
+/*
+ * Size-based palm rejection. hid-magicmouse reports ABS_MT_TOUCH_MAJOR/MINOR
+ * as touch_major/minor << 1, and libinput's "Apple Laptop Touchpad (MTP)"
+ * quirk (quirks/50-system-apple.quirks, AttrPalmSizeThreshold=1600) treats a
+ * touch above 1600 there as a palm: raw touch_major or touch_minor above 800.
+ */
+#define AI_MTP_PALM_TOUCH_SIZE 800u
+/*
+ * Contact matching cost (squared logical units, ~0.01 mm each) added when the
+ * firmware contact id differs: the id decides between candidates less than
+ * ~5 mm apart, positions decide everything else (Linux matches by position
+ * only, input_mt_assign_slots).
+ */
+#define AI_MTP_ID_MISMATCH_COST 250000
+/*
+ * A contact that moved more than this (logical units, ~30 mm) since the last
+ * frame and carries another firmware id is a lift plus a new touch.
+ */
+#define AI_MTP_MAX_JUMP 3000
+
+struct ai_mtp_contact {
+    int32_t x;
+    int32_t y;
+    uint16_t touch_major;
+    uint16_t touch_minor;
+    uint8_t fw_id;
+    uint8_t type;
+    bool palm;
+};
+
+struct ai_mtp_frame {
+    bool button;
+    uint8_t count;           /* touching contacts in contacts[] */
+    uint8_t ignored;         /* finger records skipped (hovering / zero size) */
+    struct ai_mtp_contact contacts[AI_MTP_MAX_FINGERS];
+};
+
+struct ai_mtp_slot {
+    bool active;
+    bool admitted;           /* has a Windows contact id (first 5 only) */
+    bool unconfident;        /* palm: Confidence stays clear for its lifetime */
+    uint8_t windows_id;
+    uint8_t fw_id;
+    int32_t x;
+    int32_t y;
+};
+
+struct ai_mtp_tracker {
+    struct ai_mtp_slot slots[AI_MTP_MAX_FINGERS];
+};
+
+struct ai_mtp_out_contact {
+    bool tip;
+    bool confident;
+    uint8_t id;
+    int32_t x;
+    int32_t y;
+};
+
+struct ai_mtp_out_frame {
+    bool button;
+    uint8_t count;           /* contacts[] entries, lifted ones included */
+    uint8_t active_count;    /* tip set */
+    uint8_t confident_count; /* tip and Confidence set */
+    uint8_t suppressed_count;
+    struct ai_mtp_out_contact contacts[AI_PTP_MAX_CONTACTS];
+};
+
+/* Decode an MTP 0x75 report (header + n * 30); contacts Linux skips are skipped. */
+enum ai_status ai_mtp_touch_decode(const uint8_t *report, size_t length,
+                                   struct ai_mtp_frame *out);
+/*
+ * Track contacts across frames. Windows contact ids 0..4 stay constant for a
+ * contact's lifetime; a contact that ends is reported once with tip clear;
+ * contacts beyond the fifth are suppressed for their whole lifetime; a palm
+ * keeps Confidence clear until it lifts (Microsoft "Windows Precision
+ * Touchpad Collection": Contact ID, Confidence, Device Capabilities).
+ */
+enum ai_status ai_mtp_tracker_update(struct ai_mtp_tracker *tracker,
+                                     const struct ai_mtp_frame *frame,
+                                     struct ai_mtp_out_frame *out);
+/* Frame that reports every admitted contact as lifted (input mode switch, Dx). */
+void ai_mtp_tracker_release(const struct ai_mtp_tracker *tracker,
+                            struct ai_mtp_out_frame *out);
+void ai_mtp_tracker_reset(struct ai_mtp_tracker *tracker);
+/*
+ * Keep the contacts that are down out of all later reports until they lift
+ * (after ai_mtp_tracker_release for an input mode switch: Microsoft
+ * "Configuration Collection", the new collection only reports contacts that
+ * touch down after the switch).
+ */
+void ai_mtp_tracker_suppress(struct ai_mtp_tracker *tracker);
+
+/*
+ * Precision Touchpad input report 1 (same 35-byte layout as J313, descriptor
+ * in apple_mtp_ptp_descriptor.h) with the Confidence bit from the tracker.
+ * *length is 0 when the selected input (selective reporting) has nothing.
+ */
+enum ai_status ai_mtp_ptp_encode(const struct ai_trackpad_axis_contract *axes,
+                                 const struct ai_mtp_out_frame *frame,
+                                 uint16_t scan_time_100us,
+                                 const struct ai_ptp_feature_state *features,
+                                 uint8_t *report, size_t capacity, size_t *length);
+
+/*
+ * Mouse collection (input mode 0: Microsoft "Mouse Collection", used until
+ * the host switches the touchpad to mode 3, e.g. WinPE or a failed PTP
+ * stack): report 6 = buttons (3 bits + 5 pad), X, Y, wheel, AC Pan (int8).
+ * One confident finger moves the pointer, two scroll; a click with two
+ * fingers down is a right click.
+ */
+#define AI_MTP_MOUSE_REPORT_ID 6u
+#define AI_MTP_MOUSE_REPORT_SIZE 6u
+#define AI_MTP_MOUSE_COUNTS_PER_INCH 400
+#define AI_MTP_SCROLL_HUNDREDTHS_INCH 6   /* one wheel detent per 0.06 in (~1.5 mm) */
+
+struct ai_mtp_mouse_state {
+    bool tracking;
+    uint8_t tracked_id;
+    uint8_t tracked_count;
+    int32_t last_x;
+    int32_t last_y;
+    int32_t residual_x;      /* motion below one count, scaled */
+    int32_t residual_y;
+    int32_t scroll_x;
+    int32_t scroll_y;
+    uint8_t buttons;         /* last reported */
+};
+
+void ai_mtp_mouse_reset(struct ai_mtp_mouse_state *state);
+enum ai_status ai_mtp_mouse_encode(struct ai_mtp_mouse_state *state,
+                                   const struct ai_trackpad_axis_contract *axes,
+                                   const struct ai_mtp_out_frame *frame,
+                                   const struct ai_ptp_feature_state *features,
+                                   uint8_t *report, size_t capacity, size_t *length);
+/* All buttons up, no motion (input mode switch away from the mouse collection). */
+enum ai_status ai_mtp_mouse_encode_release(struct ai_mtp_mouse_state *state,
+                                           uint8_t *report, size_t capacity,
+                                           size_t *length);
