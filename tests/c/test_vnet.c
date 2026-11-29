@@ -227,7 +227,7 @@ static void driver_init(void)
     u64 f = mmio_r(cap_common + DF, 2);
     mmio_w(cap_common + DFSEL, 1, 2);
     f |= mmio_r(cap_common + DF, 2) << 32;
-    CHECK(f == ((1ULL << 32) | (1u << 16) | (1u << 5)));
+    CHECK(f == ((1ULL << 63) | (1ULL << 32) | (1u << 16) | (1u << 5))); /* + SPEED_DUPLEX */
     mmio_w(cap_common + GFSEL, 0, 2);
     mmio_w(cap_common + GF, (u32)f, 2);
     mmio_w(cap_common + GFSEL, 1, 2);
@@ -295,7 +295,7 @@ int main(void)
             cap_isr = off;
         } else if (type == 4) {
             cap_dev = off;
-            CHECK(len >= 10);
+            CHECK(len >= 17); /* up to duplex (VIRTIO_NET_F_SPEED_DUPLEX) */
         } else if (type == 2) {
             cap_notify = off;
             notify_mult = cfg32(p + 16);
@@ -548,6 +548,40 @@ int main(void)
     used_pop(&gq[0], &id, &len);
     CHECK(len == 12 + 77);
     guest_isr_and_eoi();
+
+    /* ---- link speed (VIRTIO_NET_F_SPEED_DUPLEX, 5.1.4): field + config interrupt ---- */
+    CHECK(mmio_r(cap_dev + 12, 2) == 0xffffffff); /* link up, rate not known yet */
+    CHECK(mmio_r(cap_dev + 16, 0) == 0);          /* half duplex */
+    u8 gen1 = mmio_r(cap_common + GEN, 0);
+    inj = injected;
+    hv_vnet_set_speed(433);
+    CHECK(injected == inj + 1 && guest_isr_and_eoi() == 2);
+    CHECK(mmio_r(cap_dev + 12, 2) == 433 && (u8)mmio_r(cap_common + GEN, 0) != gen1);
+    CHECK(mmio_r(cap_dev + 12, 1) == 433 && mmio_r(cap_dev + 14, 1) == 0); /* 16-bit reads */
+    hv_vnet_set_speed(433); /* unchanged: no interrupt */
+    CHECK(injected == inj + 1);
+    hv_vnet_set_link(false); /* no link: speed unknown */
+    guest_isr_and_eoi();
+    CHECK(mmio_r(cap_dev + 12, 2) == 0xffffffff);
+    hv_vnet_set_link(true);
+    guest_isr_and_eoi();
+    CHECK(mmio_r(cap_dev + 12, 2) == 433);
+    /* a driver without SPEED_DUPLEX: the field changes, no config interrupt for it */
+    mmio_w(cap_common + STAT, 0, 0);
+    mmio_w(cap_common + STAT, 3, 0);
+    mmio_w(cap_common + GFSEL, 0, 2);
+    mmio_w(cap_common + GF, (1u << 16) | (1u << 5), 2);
+    mmio_w(cap_common + GFSEL, 1, 2);
+    mmio_w(cap_common + GF, 1, 2);
+    mmio_w(cap_common + STAT, 3 | 8, 0);
+    CHECK(mmio_r(cap_common + STAT, 0) == (3 | 8));
+    memset(gq, 0, sizeof(gq));
+    setup_queue(0, 256);
+    setup_queue(1, 128);
+    mmio_w(cap_common + STAT, 3 | 8 | 4, 0);
+    inj = injected;
+    hv_vnet_set_speed(866);
+    CHECK(injected == inj && mmio_r(cap_dev + 12, 2) == 866);
 
     /* ---- DMA only into guest RAM: stage 2 maps MMIO as hardware too, so a translatable
        address is not enough. The arena's last 64 KiB stand in for such an MMIO page: it

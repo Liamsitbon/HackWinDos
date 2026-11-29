@@ -1,0 +1,49 @@
+wlan: probe (PCIe link, chip id, cores, OTP)
+wlan: link up after 7 ms
+wlan: chip 4388 rev 4 (chipid 0x15294388, AXI, window 0x18000000)
+wlan: probe OK
+wlan: firmware started after 412 ms
+wlan: firmware boot OK
+wlan: msgbuf up: 128 rx, 8 event, 4 ioctl buffers posted, 663 KiB DMA used, hostready sent
+wlan: MAC 3c:a6:f6:01:02:03 (from the ADT)
+wlan: cap: ap sta wme 802.11d 802.11h rm cqa cac dualband ampdu ampdu_tx ampdu_rx mfp sae idsup idauth
+wlan: firmware security: WPA3-SAE yes, PMF (802.11w) yes, firmware supplicant yes, scan interface v3
+wlan: interface up: OK
+wlan: dongle init OK
+wlan: 3 saved network(s): "Home Net" "Office" "Corp"
+wlan: scan: 9 access points (2 hidden)
+wlan: scan: "Home Net" -58 dBm on channel 36 (5 GHz), WPA2/WPA3 transition, 2 access point(s)
+wlan: scan: "Corp" skipped: enterprise / 802.1X (not supported)
+wlan: scan: "Office" not seen (out of range, hidden, or 6 GHz only); trying a direct join
+wlan: joining "Home Net" (WPA3-SAE, firmware supplicant) at a0:b1:c2:d3:e4:f5, channel 36 (5 GHz), -58 dBm
+wlan: event AUTH (3) status 0 (success) reason 0 flags 0x0 from a0:b1:c2:d3:e4:f5, 0 data bytes
+wlan: event SET_SSID (0) status 0 (success) reason 0 flags 0x0 from a0:b1:c2:d3:e4:f5, 0 data bytes
+wlan: event LINK (16) status 0 (success) reason 0 flags 0x1 from a0:b1:c2:d3:e4:f5, 0 data bytes
+wlan: event PSK_SUP (46) status 6 (keyed) reason 0 flags 0x0 from a0:b1:c2:d3:e4:f5, 0 data bytes
+wlan: CONNECTED to a0:b1:c2:d3:e4:f5, RSSI -58 dBm, 3 frames received so far; "Home Net" WPA3-SAE, channel 36 (5 GHz)
+wlan: signal: RSSI -58 dBm, rate 866.0 Mbit/s, channel 36 (5 GHz), 0 reconnect(s)
+wlan: link UP (reason 0)
+vnet: virtio-net 00:01.0 for the guest, MAC 3c:a6:f6:01:02:03
+vnet: BAR0 at 0x401000000 (virtio-net 00:01.0, INTA -> vINTID 67)
+vnet: guest driver up (features 0x8000000100010020, rx queue 256, tx queue 256 entries)
+vnet: link up for the guest
+wlan: event DEAUTH_IND (6) status 0 (success) reason 7 flags 0x0 from a0:b1:c2:d3:e4:f5, 0 data bytes
+wlan: link lost (reason 7); reconnecting unless the firmware gets it back within 2 s
+wlan: link DOWN (reason 7)
+wlan: scan: 7 access points (2 hidden)
+wlan: scan: "Corp" skipped: enterprise / 802.1X (not supported)
+wlan: scan: "Home Net" not seen (out of range, hidden, or 6 GHz only); trying a direct join
+wlan: scan: "Office" not seen (out of range, hidden, or 6 GHz only); trying a direct join
+wlan: joining "Home Net" (WPA2-PSK, firmware supplicant) by name, all channels
+wlan: join "Home Net" (WPA2-PSK) failed: not found (out of range, hidden, 6 GHz only, or not with this security) (SET_SSID status 3, auth status 0, supplicant status 0, reason 0)
+wlan: "Home Net" was not found with WPA2-PSK
+wlan: no saved network joined (round 1); next scan in 5 s
+wlan: scan: 9 access points (2 hidden)
+wlan: scan: "Home Net" -79 dBm on channel 6 (2.4 GHz), WPA2/WPA3 transition, 1 access point(s)
+wlan: joining "Home Net" (WPA3-SAE, firmware supplicant) at a0:b1:c2:d3:e4:f6, channel 6 (2.4 GHz), -79 dBm
+wlan: CONNECTED to a0:b1:c2:d3:e4:f6, RSSI -79 dBm, 812 frames received so far; "Home Net" WPA3-SAE, channel 6 (2.4 GHz)
+wlan: reconnected (1 so far)
+wlan: signal: RSSI -79 dBm (weak), rate 72.2 Mbit/s, channel 6 (2.4 GHz), 1 reconnect(s)
+wlan: link UP (reason 0)
+wlan: status: link up, rx 900 frames / 451234 bytes (0 dropped), tx 700 (0 errors, 0 dropped), 31 events
+vnet: guest driver up, link up, speed 72 Mbit/s, rx 812 (402113 bytes; dropped: 0 no buffer, 3 not ready, 0 bad), tx 655 (98212 bytes; 0 dropped, 0 bad, 0 waits for the chip), 1203 interrupts

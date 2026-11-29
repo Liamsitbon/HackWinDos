@@ -15,6 +15,8 @@ from test_j613_host_scripts import ROOT, Sandbox, make_build
 
 PASSWORD = "correct horse battery"
 SSID = "Home Net"
+PASSWORD2 = "second network pass"
+SSID2 = "Office"
 
 
 def git(cwd, *args):
@@ -155,11 +157,13 @@ class CollectTests(unittest.TestCase):
         (fw / "wifi" / "C-4388__s-C1" / "fw.trx").write_bytes(b"APPLE-WIFI-FIRMWARE")
         (fw / "tpmtfw-j613.bin").write_bytes(b"APPLE-TRACKPAD-FIRMWARE")
         (fw / "wifi-boot").write_text("")
-        (fw / "wifi-net").write_text(json.dumps({"ssid": SSID, "password": PASSWORD}))
+        (fw / "wifi-net").write_text(json.dumps({"networks": [
+            {"ssid": SSID, "password": PASSWORD}, {"ssid": SSID2, "password": PASSWORD2}]}))
         # a log that (wrongly) echoes the secrets must not carry them into the report
         (self.sb.repo / "hv.log").write_text(
             "dchid: bring-up done, keyboard ready\n"
-            f"wlan: join \"{SSID}\" passphrase {PASSWORD}\nwlan: pmk {self.pmk}\n")
+            f"wlan: join \"{SSID}\" passphrase {PASSWORD}\nwlan: pmk {self.pmk}\n"
+            f"wlan: join \"{SSID2}\" passphrase {PASSWORD2}\n")
         run = self.sb.repo / "runs" / "20261129-101010"
         run.mkdir()
         (run / "summary.txt").write_text(f"status: done\n{PASSWORD.upper()} {PASSWORD}\n")
@@ -191,12 +195,13 @@ class CollectTests(unittest.TestCase):
         for name, data in files.items():
             self.assertNotIn("firmware", name)
             self.assertNotIn("wifi-net", name)
-            for secret in (PASSWORD, self.pmk, self.pmk.upper()):
+            for secret in (PASSWORD, PASSWORD2, self.pmk, self.pmk.upper()):
                 self.assertNotIn(secret.encode(), data, name)
             self.assertNotIn(b"APPLE-WIFI-FIRMWARE", data, name)
             self.assertNotIn(b"APPLE-TRACKPAD-FIRMWARE", data, name)
-        self.assertIn(b"Wi-Fi net  : (set; name not included)", files["status.txt"])
+        self.assertIn(b"Wi-Fi nets : (set; names not included)", files["status.txt"])
         self.assertNotIn(SSID.encode(), files["status.txt"])
+        self.assertNotIn(SSID2.encode(), files["status.txt"])
         self.assertIn(b"[wifi password removed]", files["hv.log"])
         self.assertNotIn(PASSWORD, r.stdout + r.stderr)
 

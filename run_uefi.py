@@ -493,8 +493,11 @@ if os.environ.get("J613_KBDLIGHT") or _kbl.exists():
 #     owner's macOS (`j613 wififw` -> firmware/wifi) picked the way Asahi Linux does
 #     (tools/j613/wifi_fw.py) and booted, the msgbuf rings and the dongle init (MAC,
 #     CLM/TxCap/calibration blobs, interface up); its console lands in hv.log as "wlan: fw:".
-#   `j613 wifi "<name>" ["<password>"]` (firmware/wifi-net, tools/j613/wifi_net.py): after
-#     the boot, m1n1 joins that WPA2-Personal network with the firmware's supplicant.
+#   `j613 wifi add "<name>"` / `j613 wifi "<name>" ["<password>"]` (firmware/wifi-net,
+#     tools/j613/wifi_net.py, up to 8 networks): after the boot, m1n1 scans and joins the
+#     strongest saved network (WPA3-SAE or WPA2-PSK, the firmware's supplicant) and keeps
+#     reconnecting on its own (brcm_conn.c). Older m1n1 (no stage 3): the first network
+#     through stage 2, as before.
 # m1n1 works through these calls without printing for longer than the proxy's 3 s read
 # timeout (firmware start, the join), so the timeout is raised around them.
 _wifi_dir = pathlib.Path(__file__).resolve().parent / "firmware"
@@ -558,20 +561,34 @@ if _wifi_mode in ("probe", "boot"):
                 print(f"Wi-Fi firmware boot + dongle init: {'OK' if ok else 'FAILED'} "
                       f"(fw {_fw[1]} bytes, NVRAM {_nvr[1]}, CLM {_clm[1]}, txcap {_txc[1]}, "
                       f"signature {_sig[1]}, calibration {_calb[1]}; hv.log 'wlan:' lines)")
-                _net = wifi_net.load(str(_wifi_dir / "wifi-net"))
-                if ok and _net:
-                    _ssid = _net[0].decode("utf-8", "replace")
-                    _netaddr = _stage(wifi_net.pack_wlan_net(*_net))[0]
-                    print(f"Wi-Fi: joining \"{_ssid}\" (up to ~40 s)...")
+                _nets = wifi_net.load_all(str(_wifi_dir / "wifi-net"))
+                if ok and _nets:
+                    _names = ", ".join('"' + n.decode("utf-8", "replace") + '"' for n, _ in _nets)
+                    _netsaddr = _stage(wifi_net.pack_wlan_nets(_nets))[0]
+                    _netaddr = 0
+                    print(f"Wi-Fi: {len(_nets)} saved network(s) {_names}: scanning, joining "
+                          f"the strongest (up to ~2 min)...")
                     try:
-                        ok = _wifi_call(2, _netaddr, 120)
+                        if _wifi_call(3, _netsaddr, 30):
+                            ok = _wifi_call(4, 0, 240)
+                            print(f"Wi-Fi join: {'CONNECTED' if ok else 'not yet; m1n1 keeps scanning'} "
+                                  f"(hv.log 'wlan:' lines; `j613 input`)")
+                        else:  # older m1n1 (builds 51/52): one network
+                            _ssid = _nets[0][0].decode("utf-8", "replace")
+                            print(f"Wi-Fi: this m1n1 takes one network; joining \"{_ssid}\" "
+                                  f"(up to ~40 s)...")
+                            _netaddr = _stage(wifi_net.pack_wlan_net(*_nets[0]))[0]
+                            ok = _wifi_call(2, _netaddr, 120)
+                            print(f"Wi-Fi join \"{_ssid}\": {'CONNECTED' if ok else 'FAILED'} "
+                                  f"(hv.log 'wlan:' lines; `j613 input`)")
                     finally:
-                        # no key material left behind, also when the join call times out
-                        iface.writemem(_netaddr, bytes(140))
-                    print(f"Wi-Fi join \"{_ssid}\": {'CONNECTED' if ok else 'FAILED'} "
-                          f"(hv.log 'wlan:' lines; `j613 input`)")
+                        # no key material left behind, also when a call times out (m1n1
+                        # keeps its own copy for the reconnects)
+                        iface.writemem(_netsaddr, bytes(wifi_net.WLAN_NETS_SIZE))
+                        if _netaddr:
+                            iface.writemem(_netaddr, bytes(140))
                 elif ok:
-                    print('Wi-Fi: no network stored (`j613 wifi "<name>"`), not joining')
+                    print('Wi-Fi: no network saved (`j613 wifi add "<name>"`), not joining')
     except Exception as e:  # older m1n1 without P_HV_WIFI, or no firmware files
         print(f"WARNING: Wi-Fi bring-up skipped ({type(e).__name__}: {e})")
 

@@ -79,6 +79,41 @@ def test_wifi_wrong_password():
     assert "CONNECTED" not in out
 
 
+def test_wifi_wpa3_saved_networks_reconnect():
+    out = verdict("wifi-wpa3-reconnect.txt")
+    wifi = out.split("-- built-in Wi-Fi")[1].split("\n-- ")[0]
+    for line in ("[..]   firmware security: WPA3-SAE yes, PMF (802.11w) yes",
+                 '[..]   3 saved network(s): "Home Net" "Office" "Corp"',
+                 "[..]   last scan: 9 access points (2 hidden)",
+                 '[..]   not joinable: "Corp" skipped: enterprise / 802.1X (not supported)',
+                 "[ok]   CONNECTED to a0:b1:c2:d3:e4:f6, RSSI -79 dBm",
+                 '"Home Net" WPA3-SAE, channel 6 (2.4 GHz)',
+                 "[..]   reconnected 1 time(s) after link loss",
+                 "[..]   weak signal: RSSI -79 dBm (weak), rate 72.2 Mbit/s"):
+        assert line in wifi, line
+    assert "[FAIL]" not in wifi and "link went down later" not in wifi
+    assert "speed 72 Mbit/s" in out.split("-- Wi-Fi adapter in Windows")[1]
+
+
+def test_wifi_link_lost_at_the_end_is_a_failure(tmp_path):
+    log = (FIX / "wifi-wpa3-reconnect.txt").read_text()
+    log += ("wlan: link lost (reason 3); reconnecting unless the firmware gets it back within 2 s\n"
+            "wlan: no saved network joined (round 1); next scan in 5 s\n")
+    f = tmp_path / "hv.log"
+    f.write_text(log)
+    out = subprocess.run(["sh", str(ROOT / "scripts" / "j613-input.sh"), str(f)],
+                         capture_output=True, text=True, check=True).stdout
+    assert "[FAIL] connected earlier, no reconnect yet: no saved network joined (round 1)" in out
+    assert "m1n1 keeps scanning" in out
+
+
+def test_wifi_sae_wrong_password():
+    out = verdict("wifi-sae-wrongpass.txt")
+    assert "[FAIL] WPA3 (SAE) authentication failed: password wrong?" in out
+    assert '[..]   last attempt: join "Loft" (WPA3-SAE) failed: SAE authentication failed' in out
+    assert "CONNECTED" not in out
+
+
 def test_wifi_control_path_dead():
     out = verdict("wifi-noctl.txt")
     assert "[ok]   message rings set up" in out

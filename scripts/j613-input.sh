@@ -107,12 +107,41 @@ if has "wlan: (stage 2 probe|probe \\()"; then
     elif has "wlan: no answer to the first ioctl"; then fail "no answer to the first ioctl: the control rings do not work"; fi
     if has "wlan: interface up: OK"; then ok "Wi-Fi interface up (CLM, calibration, events)"
     elif has "wlan: (interface up: failed|dongle init FAILED)"; then fail "dongle init failed"; fi
-    if has "wlan: joining "; then
-        if has "wlan: CONNECTED to"; then ok "$(last "wlan: CONNECTED to" | sed 's/^.*wlan: //')"
-        elif has "was not found"; then fail "network not found (name, range, 2.4/5 GHz WPA2?)"
+    has "wlan: firmware security: " && info "$(last "wlan: firmware security: " | sed 's/^.*wlan: //')"
+    if has "wlan: (joining |[0-9]+ saved network)"; then
+        has "wlan: [0-9]+ saved network" && info "$(last "wlan: [0-9]+ saved network" | sed 's/^.*wlan: //')"
+        has "wlan: scan: [0-9]+ access points" && info "last $(last "wlan: scan: [0-9]+ access points" | sed 's/^.*wlan: //')"
+        grep -a -E "wlan: scan: .* skipped: " "$L" | sed 's/^.*wlan: scan: //' | sort -u | head -n 4 |
+            while IFS= read -r X; do info "not joinable: $X"; done
+        # the last word on the connection (newer m1n1 reconnects by itself)
+        E=$(last "wlan: (CONNECTED to|link lost|no saved network joined|link back without)" | sed 's/^.*wlan: //')
+        if has "wlan: CONNECTED to"; then
+            case "$E" in
+                "link lost"*) fail "connected earlier, link down at the end of the log: $E" ;;
+                "no saved network joined"*) fail "connected earlier, no reconnect yet: $E" ;;
+                *) ok "$(last "wlan: CONNECTED to" | sed 's/^.*wlan: //')" ;;
+            esac
+        elif has "SAE authentication failed"; then fail "WPA3 (SAE) authentication failed: password wrong?"
         elif has "handshake timeout"; then fail "joined but the WPA2 handshake failed: password wrong?"
-        else fail "join failed: $(last "wlan: join failed" | sed 's/^.*wlan: //')"; fi
-        has "wlan: link DOWN" && info "link went down later: $(last "wlan: link DOWN" | sed 's/^.*wlan: //')"
+        elif has "was not found|not seen \\(out of range"; then fail "network not found (name, range, hidden, 6 GHz only?)"
+        else fail "join failed: $(last "wlan: (join failed|join \".*\" .*failed|no saved network joined)" | sed 's/^.*wlan: //')"; fi
+        case "$E" in
+            "CONNECTED"*|"link back"*) ;;
+            *) J=$(last "wlan: join \".*\" .*failed" | sed 's/^.*wlan: //')
+               [ -n "$J" ] && info "last attempt: $J"
+               has "wlan: no saved network joined" && info "m1n1 keeps scanning (5, 10, 20, 40, then every 60 s)" ;;
+        esac
+        has "falling back to WPA2-PSK" && info "$(last "falling back to WPA2-PSK" | sed 's/^.*wlan: //')"
+        R=$(last "wlan: reconnected \\(" | sed 's/^.*reconnected (\([0-9]*\).*/\1/')
+        [ -n "$R" ] && info "reconnected $R time(s) after link loss"
+        [ -z "$R" ] && has "wlan: link DOWN" && info "link went down later: $(last "wlan: link DOWN" | sed 's/^.*wlan: //')"
+        G=$(last "wlan: signal: " | sed 's/^.*wlan: //')
+        if [ -n "$G" ]; then
+            case "$G" in
+                *"(weak)"*) info "weak $G (move closer, or a 5 GHz network)" ;;
+                *) info "last $G" ;;
+            esac
+        fi
         S=$(last "wlan: status: " | sed 's/^.*wlan: //'); [ -n "$S" ] && info "last $S"
     fi
     if has "vnet: virtio-net 00:01.0"; then

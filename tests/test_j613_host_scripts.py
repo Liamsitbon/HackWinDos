@@ -245,8 +245,29 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("correct horse", r.stdout + r.stderr)
         import json
         saved = json.loads((self.sb.repo / "firmware" / "wifi-net").read_text())
-        self.assertEqual(saved, {"ssid": "Home Net", "password": "correct horse battery"})
+        self.assertEqual(saved, {"networks": [{"ssid": "Home Net",
+                                               "password": "correct horse battery"}]})
         self.assertEqual((self.sb.repo / "firmware" / "wifi-net").stat().st_mode & 0o777, 0o600)
+
+    def test_wifi_list_and_forget_one(self):
+        (self.sb.repo / "firmware" / "wifi").mkdir(parents=True)
+        self.assertEqual(self.j613("wifi", "Home Net", "home-test-pass-1").returncode, 0)
+        r = self.j613("wifi", "Office", "office-test-pass-2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('2 saved: "Home Net", "Office"', r.stdout)
+        r = self.j613("wifi", "list")
+        self.assertEqual(r.stdout.splitlines(), ["Home Net", "Office"])
+        self.assertIn('"Home Net", "Office"', self.j613("wifi").stdout)
+        self.assertEqual(self.j613("wifi", "forget", "Home Net").returncode, 0)
+        self.assertEqual(self.j613("wifi", "list").stdout.splitlines(), ["Office"])
+        self.assertNotEqual(self.j613("wifi", "forget", "Nope").returncode, 0)
+        self.assertEqual(self.j613("wifi", "forget").returncode, 0)
+        self.assertFalse((self.sb.repo / "firmware" / "wifi-net").exists())
+        r = self.j613("wifi", "add")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("usage", r.stdout)
+        for out in (r.stdout, r.stderr):
+            self.assertNotIn("test-pass", out)
 
 
 if __name__ == "__main__":

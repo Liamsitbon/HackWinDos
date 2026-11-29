@@ -29,7 +29,8 @@ fi
 for f in guest-uart.log fb-info.json; do [ -f "$f" ] && cp "$f" "$D/"; done
 
 # status without the Wi-Fi network's name (wifi_net.py never prints the password)
-sh scripts/j613 status 2>&1 | sed 's/^Wi-Fi net  : ".*"$/Wi-Fi net  : (set; name not included)/' > "$D/status.txt"
+sh scripts/j613 status 2>&1 | sed -e 's/^Wi-Fi net  : ".*"$/Wi-Fi net  : (set; name not included)/' \
+    -e 's/^Wi-Fi nets : ".*$/Wi-Fi nets : (set; names not included)/' > "$D/status.txt"
 J613_DOCTOR_OFFLINE=1 sh scripts/j613-doctor.sh > "$D/doctor.txt" 2>&1
 
 {
@@ -60,20 +61,26 @@ if [ -e firmware/wifi-net ]; then
 import os, sys
 sys.path.insert(0, "tools/j613")
 import wifi_net
-net = wifi_net.load("firmware/wifi-net")
-if net is None:  # unreadable/hand-edited: fall back to the raw value, if there is one
-    import json
-    try:
-        net = (b"", json.load(open("firmware/wifi-net", encoding="utf-8"))["password"])
-    except Exception:
-        net = None
+nets = wifi_net.load_all("firmware/wifi-net") or []
+import json
+try:  # unreadable/hand-edited file: also take the raw values, if there are any
+    raw = json.load(open("firmware/wifi-net", encoding="utf-8"))
+    for e in raw.get("networks", [raw]):
+        if e.get("password"):
+            nets.append((e.get("ssid", "").encode("utf-8"), e["password"]))
+except Exception:
+    pass
 secrets = []
-if net and net[1]:
-    pw = net[1]
+for ssid, pw in nets:
+    if not pw:
+        continue
     secrets.append(pw.encode("utf-8"))
-    if net[0]:
-        pmk = wifi_net.wpa2_pmk(net[0], pw).hex()
-        secrets += [pmk.encode(), pmk.upper().encode()]
+    if ssid:
+        try:
+            pmk = wifi_net.wpa2_pmk(ssid, pw).hex()
+            secrets += [pmk.encode(), pmk.upper().encode()]
+        except Exception:
+            pass
 for top, _, files in os.walk(sys.argv[1]):
     for name in files:
         p = os.path.join(top, name)

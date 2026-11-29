@@ -34,6 +34,10 @@ typedef int64_t s64;
 #define dma_wmb()     do { } while (0)
 #define dma_rmb()     do { } while (0)
 
+/* the driver's log goes to stdout and into a buffer the test checks (log lines, no keys) */
+int host_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#define printf host_printf
+
 /* clock: microsecond ticks, advanced by udelay/mdelay (which also run the fake dongle) */
 u64 get_ticks(void);
 u64 ticks_to_msecs(u64 ticks);
