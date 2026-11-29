@@ -1,3 +1,59 @@
+# J613: build 53, one run (EXP-20261129-061)
+
+Gets Windows past "password has expired" and starts the keyboard/trackpad driver
+(m1n1 used to cover its device page with the ADT: Code 10). About 20 minutes.
+
+## A. On the Air, in macOS (one visit)
+
+```
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/1cc3c012c08b5dd20901518efbd9b6a48b8b4f23/scripts/j613-netkvm.sh -o /tmp/netkvm.sh && bash /tmp/netkvm.sh --password-only
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/1cc3c012c08b5dd20901518efbd9b6a48b8b4f23/scripts/j613-windows-diag.sh -o /tmp/diag.sh && bash /tmp/diag.sh
+```
+
+The first stages the never-expire password job, the second the keyboard driver
+(new package with start diagnostics) and the boot-time repair. Shut down.
+
+## B. On the Hackintosh
+
+1. Merge PR #1 in windows-on-m1 (and #1 in m1n1_windows and apple_silicon_platforms_mu),
+   then `j613 pull`.
+2. Put `j613-avhd-53.tar.gz` in `~/Downloads`, delete older `j613-*.tar.gz` there.
+3. Then:
+
+```
+j613 clock off
+j613 mtp on
+j613 battery off
+j613 status
+j613 again
+```
+
+`j613 status`: next build `j613-avhd-53`, clock off, MTP on. Air into proxy mode.
+Windows starts on its old 2024 clock, so the password is young and the autologon
+works; the two jobs run at that boot. Give it 2 minutes at the desktop, try the
+keyboard and trackpad, then `j613 input` and keep the output.
+
+4. Back to the real clock:
+
+```
+j613 clock on
+j613 again
+```
+
+Windows must sign in by itself again (passwords never expire now). `j613 input`
+once more.
+
+5. Next macOS visit: `bash /tmp/diag.sh --read` and `bash /tmp/netkvm.sh --read`.
+Paste both `j613 input` outputs and those two to Claude.
+
+| You see | Do |
+|---|---|
+| "password has expired" in step 3 | `j613 clock 2024-04-02`, `j613 again` |
+| "password has expired" in step 4 | `j613 clock off`; the job did not run, paste `bash /tmp/netkvm.sh --read` |
+| Windows resets or blue-screens once the keyboard driver starts | `j613 mtp off`, `j613 again`, paste `j613 input` |
+
+The older runs (battery, backlight, USB) are below and unchanged.
+
 # J613: keyboard + trackpad run, then battery (EXP-20261110-054, -055)
 
 Two runs, about 10 minutes each. Everything happens on the Hackintosh except

@@ -73,6 +73,12 @@ Working:
   build-j613-mtp-arm64; host tests `tests/test_apple_input_j613.py`).
 
 Open, in priority order:
+0. **Build 53 (2026-11-29, EXP-20261129-061, docs/J613-TONIGHT.md top)**: root cause
+   of AppleMtpInput Code 10 found: m1n1 hv_start() mapped the EL2 ADT over the AVHD
+   page at 0x5300000000 (fixed in m1n1 d371f7c). Expired password ("password has
+   expired", install made on the 2024 guest clock): `j613 clock off` for one run +
+   the never-expire job (j613-netkvm.sh --password-only), then `j613 clock on`.
+   Driver package with start diagnostics: CI run 46275912282.
 1. **SErrors** (builds 35/36, also EL1 SErrors in WinPE): likely cause found
    2026-11-09 — m1n1 had no T8122 MCC support, so the TrustZone carveouts
    stayed mapped (m1n1 + guest stage 2); L2C_ERR_ADR 0x103fbbdc140 /
