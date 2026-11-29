@@ -19,6 +19,8 @@
 #   j613 wifi "<name>" ["<password>"]  join that WPA2 network on the next runs (forget: drop it)
 #   j613 wifisel  which Wi-Fi firmware files the next `wifi boot` run would load
 #   j613 status  which build the watcher runs next, and the switches
+#   j613 doctor  check everything before a run: [ok]/[FAIL], the fix under each [FAIL]
+#   j613 collect one report file on the Desktop to send to Claude (no firmware, no Wi-Fi password)
 #   j613 pull    git pull (repo + submodules)
 #   j613 fw      install ~/Downloads/tpmtfw-j613.bin into firmware/
 #   j613 wififw  install the newest ~/Downloads/j613-wifi-fw-*.tar.gz (from the Air's macOS)
@@ -33,6 +35,8 @@ case "${1:-help}" in
     wifiprobe) exec sh scripts/j613-probe-wifi.sh ;;
     log)   grep -a -E "hv_mtp|dchid|rtkit" hv.log | tail -40 ;;
     input) shift; exec sh scripts/j613-input.sh "$@" ;;
+    doctor) exec sh scripts/j613-doctor.sh ;;
+    collect) exec sh scripts/j613-collect.sh ;;
     hv)    tail -60 hv.log ;;
     build) shift; exec sh scripts/j613-build-m1n1.sh "$@" ;;
     mtp)   mkdir -p firmware
@@ -132,5 +136,5 @@ except ValueError as e: sys.exit(str(e))' "$2"; } || exit 1
     setup) mkdir -p "$HOME/bin" && ln -sf "$ROOT/scripts/j613" "$HOME/bin/j613" &&
            { grep -q 'HOME/bin' "$HOME/.zshrc" 2>/dev/null || echo 'export PATH="$HOME/bin:$PATH"' >> "$HOME/.zshrc"; } &&
            echo "done: open a new terminal and type  j613" ;;
-    *)     sed -n 3,23p "$0" | sed 's/^# *//' ;;
+    *)     awk 'NR > 2 && /^#/ { sub(/^# */, ""); print; next } NR > 2 { exit }' "$0" ;;
 esac

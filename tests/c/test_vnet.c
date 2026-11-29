@@ -13,6 +13,7 @@
 #include "vnet_host_test.h"
 
 #include "hv_vnet.h"
+#include "hv_guest_ram.h"
 
 static int failures;
 #define CHECK(c)                                                                                   \
@@ -187,6 +188,8 @@ static u8 *alloc_page(void)
 
 static const u8 mac[6] = {0x3c, 0xa6, 0xf6, 0x11, 0x22, 0x33};
 
+static u8 *rx_used_override; /* place the RX used ring here instead of a fresh page */
+
 static void setup_queue(int i, u16 num)
 {
     struct guest_q *q = &gq[i];
@@ -196,7 +199,7 @@ static void setup_queue(int i, u16 num)
     q->notify = mmio_r(cap_common + QNOFF, 1);
     q->desc = alloc_page();
     q->avail = alloc_page();
-    q->used = alloc_page() + 64;
+    q->used = i == 0 && rx_used_override ? rx_used_override : alloc_page() + 64;
     mmio_w(cap_common + QSIZE, num, 1);
     /* iowrite64_twopart */
     mmio_w(cap_common + QDESC, (u32)ipa(q->desc), 2);
@@ -545,6 +548,60 @@ int main(void)
     used_pop(&gq[0], &id, &len);
     CHECK(len == 12 + 77);
     guest_isr_and_eoi();
+
+    /* ---- DMA only into guest RAM: stage 2 maps MMIO as hardware too, so a translatable
+       address is not enough. The arena's last 64 KiB stand in for such an MMIO page: it
+       translates, but it is not DRAM. ---- */
+    u8 *mmio = ram + ARENA - 0x10000;
+    memset(mmio, 0x5a, 0x1000);
+    hv_guest_ram_test_dram_base = ipa(ram);
+    hv_guest_ram_test_dram_size = ARENA - 0x10000;
+    /* an RX buffer aimed at MMIO: nothing is written there, the device needs a reset */
+    memset(gq, 0, sizeof(gq));
+    driver_init();
+    set_desc(&gq[0], 40, mmio, 12 + 1514, 2, 0);
+    offer(&gq[0], 40);
+    hv_vnet_rx(frame, 60);
+    ok = 1;
+    for (int i = 0; i < 0x1000; i++)
+        ok &= mmio[i] == 0x5a;
+    CHECK(ok);
+    CHECK(used_pending(&gq[0]) == 0);
+    CHECK(mmio_r(cap_common + STAT, 0) & 0x40);
+    CHECK(guest_isr_and_eoi() & 2);
+    /* a status write that leaves DEVICE_NEEDS_RESET out does not revive the queues */
+    mmio_w(cap_common + STAT, 3 | 8 | 4, 0);
+    CHECK(mmio_r(cap_common + STAT, 0) & 0x40);
+    post_rx(next_slot++);
+    hv_vnet_rx(frame, 60);
+    CHECK(used_pending(&gq[0]) == 0);
+    /* a used ring in MMIO: the frame cannot be completed -> NEEDS_RESET, not a silent drop
+       that leaves the driver waiting for that buffer forever */
+    memset(gq, 0, sizeof(gq));
+    rx_used_override = mmio + 64;
+    driver_init();
+    rx_used_override = NULL;
+    CHECK(!(mmio_r(cap_common + STAT, 0) & 0x40));
+    post_rx(0);
+    hv_vnet_rx(frame, 60);
+    ok = 1;
+    for (int i = 0; i < 0x1000; i++)
+        ok &= mmio[i] == 0x5a;
+    CHECK(ok);
+    CHECK(mmio_r(cap_common + STAT, 0) & 0x40);
+    CHECK(guest_isr_and_eoi() & 2);
+    /* the same in TX */
+    memset(gq, 0, sizeof(gq));
+    driver_init();
+    struct guest_q *t2 = &gq[1];
+    set_desc(t2, 0, txhdr, 12, 1, 1);
+    set_desc(t2, 1, mmio, 60, 0, 0);
+    offer(t2, 0);
+    before = tx_count;
+    mmio_w(cap_notify + notify_mult * t2->notify, 1, 1);
+    CHECK(tx_count == before); /* never read from MMIO and sent */
+    hv_guest_ram_test_dram_base = 0;
+    hv_guest_ram_test_dram_size = ~0ULL;
 
     /* ---- BAR moved by pci.sys ---- */
     bar = 0x402000000ULL;

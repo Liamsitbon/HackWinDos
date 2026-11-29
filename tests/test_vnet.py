@@ -19,7 +19,7 @@ def test_vnet_device_model(tmp_path):
     subprocess.run(
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-DVNET_HOST_TEST",
          "-I", str(ROOT / "tests/c"), "-I", str(SRC),
-         str(ROOT / "tests/c/test_vnet.c"), str(SRC / "hv_vnet.c"), "-o", str(exe)],
+         str(ROOT / "tests/c/test_vnet.c"), str(SRC / "hv_vnet.c"), str(SRC / "hv_guest_ram.c"), "-o", str(exe)],
         check=True)
     out = subprocess.run([str(exe)], check=True, capture_output=True, text=True, timeout=60)
     assert "all tests passed" in out.stdout
@@ -35,7 +35,7 @@ def test_vnet_device_model_under_sanitizers(tmp_path):
         ["cc", "-std=c11", "-g", "-DVNET_HOST_TEST", "-fsanitize=address,undefined",
          "-fno-sanitize-recover=all",
          "-I", str(ROOT / "tests/c"), "-I", str(SRC),
-         str(ROOT / "tests/c/test_vnet.c"), str(SRC / "hv_vnet.c"), "-o", str(exe)],
+         str(ROOT / "tests/c/test_vnet.c"), str(SRC / "hv_vnet.c"), str(SRC / "hv_guest_ram.c"), "-o", str(exe)],
         capture_output=True, text=True)
     if build.returncode:
         pytest.skip("compiler has no ASan/UBSan: " + build.stderr[-200:])
