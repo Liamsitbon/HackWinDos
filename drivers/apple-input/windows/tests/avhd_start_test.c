@@ -205,6 +205,10 @@ NTSTATUS AiDiagnosticsInitialize(WDFDEVICE d, PAI_DEVICE_CONTEXT c) { (void)d; (
 BOOLEAN AiInputInterruptIsr(WDFINTERRUPT i, ULONG m) { (void)i; (void)m; return TRUE; }
 VOID AiTransportWorker(WDFINTERRUPT i, WDFOBJECT o) { (void)i; (void)o; }
 VOID AiTrackpadInitTimer(WDFTIMER t) { (void)t; }
+VOID AiVhfFrontendStop(PAI_DEVICE_CONTEXT c) { (void)c; }
+void KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
+void KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *i) { *l = 1; *i = 0; }
+void KeReleaseSpinLock(KSPIN_LOCK *l, KIRQL i) { *l = 0; (void)i; }
 void WDF_PNPPOWER_EVENT_CALLBACKS_INIT(WDF_PNPPOWER_EVENT_CALLBACKS *c) { memset(c, 0, sizeof(*c)); }
 void WdfDeviceInitSetPnpPowerEventCallbacks(PWDFDEVICE_INIT i, WDF_PNPPOWER_EVENT_CALLBACKS *c) { (void)i; (void)c; }
 void WDF_OBJECT_ATTRIBUTES_INIT(WDF_OBJECT_ATTRIBUTES *a) { memset(a, 0, sizeof(*a)); }

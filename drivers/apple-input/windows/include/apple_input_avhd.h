@@ -35,6 +35,44 @@
 #define AI_AVHD_IFACE_KEYBOARD 0u
 #define AI_AVHD_IFACE_TRACKPAD 1u
 
+/*
+ * VERSION 2 (guest input format v2, README-J613.md "Guest report formats"):
+ *   keyboard descriptor: + output report 1 (LEDs: bit 0 Num Lock, 1 Caps
+ *   Lock, 2 Scroll Lock, 3 Compose, 4 Kana), m1n1 Fn+Esc Fn lock and Globe
+ *   key; 0x034 KBD_LEDS (write: output report 1 LED byte, read: last value),
+ *   0x038 FEATURES (read). Trackpad reports are unchanged.
+ * A VERSION 1 m1n1 has neither register and no output report.
+ */
+#define AI_AVHD_KBD_LEDS  0x034u
+#define AI_AVHD_FEATURES  0x038u
+#define AI_AVHD_VERSION_KBD_LEDS 2u
+#define AI_AVHD_FEATURE_CAPS_LED 0x1u /* keyboard has a Caps Lock LED m1n1 drives */
+#define AI_AVHD_FEATURE_FN_LOCK  0x2u /* Fn lock on: top row = media keys */
+#define AI_AVHD_KBD_LED_REPORT_ID 1u
+#define AI_AVHD_KBD_LED_MASK 0x1fu
+
+/*
+ * VHF creation policy (transport_avhd.c): a failed VhfCreate/VhfStart is
+ * retried after 100, 200, 400 ... ms (at most 5 s apart) and given up after
+ * AI_AVHD_VHF_MAX_ATTEMPTS failures until the next D0 entry. The readiness
+ * poll runs every 100 ms for the first 30 s after D0 entry, then every 500 ms.
+ */
+#define AI_AVHD_VHF_MAX_ATTEMPTS 8u
+#define AI_AVHD_VHF_BACKOFF_FIRST_MS 100u
+#define AI_AVHD_VHF_BACKOFF_MAX_MS 5000u
+#define AI_AVHD_STARTUP_WINDOW_MS 30000u
+
+static __inline ULONG AiAvhdVhfBackoffMs(ULONG Failures)
+{
+    ULONG ms = AI_AVHD_VHF_BACKOFF_FIRST_MS;
+
+    while (Failures > 1u && ms < AI_AVHD_VHF_BACKOFF_MAX_MS) {
+        ms *= 2u;
+        Failures--;
+    }
+    return ms < AI_AVHD_VHF_BACKOFF_MAX_MS ? ms : AI_AVHD_VHF_BACKOFF_MAX_MS;
+}
+
 static __forceinline ULONG AiAvhdRead(PAI_DEVICE_CONTEXT Context, ULONG Offset)
 {
     return READ_REGISTER_ULONG((volatile ULONG *)(Context->AvhdRegisters + Offset));

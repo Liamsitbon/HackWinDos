@@ -24,7 +24,7 @@
     <IntDir>$(Platform)\$(Configuration)\obj\AppleMtpInput\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
-    <ClCompile><AdditionalIncludeDirectories>include;..\protocol\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><PreprocessorDefinitions>AI_KERNEL_MODE;%(PreprocessorDefinitions)</PreprocessorDefinitions><TreatWarningAsError>true</TreatWarningAsError></ClCompile>
+    <ClCompile><AdditionalIncludeDirectories>include;..\protocol\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><PreprocessorDefinitions>AI_KERNEL_MODE;AI_J613_AVHD;%(PreprocessorDefinitions)</PreprocessorDefinitions><TreatWarningAsError>true</TreatWarningAsError></ClCompile>
     <Link><AdditionalDependencies>vhfkm.lib;Cng.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -34,9 +34,9 @@
     <ClCompile Include="src\transport_avhd.c" />
     <ClCompile Include="src\trackpad_pipeline.c" />
     <ClCompile Include="src\diagnostics.c" />
-    <ClCompile Include="src\vhf_keyboard.c" />
-    <ClCompile Include="src\vhf_trackpad.c" />
-    <ClCompile Include="src\vhf_frontend.c" />
+    <ClCompile Include="src\vhf_keyboard_avhd.c" />
+    <ClCompile Include="src\vhf_trackpad_avhd.c" />
+    <ClCompile Include="src\vhf_frontend_avhd.c" />
     <ClCompile Include="..\protocol\src\apple_hid_contract.c" />
     <ClCompile Include="..\protocol\src\apple_spi_plan.c" />
     <ClCompile Include="..\protocol\src\apple_spihid_crc.c" />
@@ -50,6 +50,7 @@
     <ClCompile Include="..\protocol\src\apple_trackpad_frame.c" />
     <ClCompile Include="..\protocol\src\apple_precision_touchpad.c" />
     <ClCompile Include="..\protocol\src\apple_mtp_adapt.c" />
+    <ClCompile Include="..\protocol\src\apple_mtp_touch.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\apple_input_device.h" />
@@ -57,6 +58,7 @@
     <ClInclude Include="include\apple_input_avhd_start.h" />
     <ClInclude Include="include\apple_input_ioctl.h" />
     <ClInclude Include="include\apple_precision_touchpad_descriptor.h" />
+    <ClInclude Include="include\apple_mtp_ptp_descriptor.h" />
     <ClInclude Include="..\protocol\include\apple_mtp.h" />
     <ClInclude Include="..\protocol\include\apple_trackpad.h" />
   </ItemGroup>

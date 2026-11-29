@@ -1,14 +1,20 @@
 /*
- * Transport-independent trackpad pipeline: Apple native frame ->
- * contact tracker -> Windows Precision Touchpad report -> VHF.
- * Used by the J613 AVHD transport (transport_avhd.c). This is the J313
- * AiTransportProcessTrackpadReport() from transport.c, kept as an exported
- * copy so the hardware-validated J313 build stays byte-identical; merge the
- * two once J613 input is validated on hardware.
+ * J613 trackpad pipeline (AppleMtpInput only): MTP report 0x75 ->
+ * ai_mtp_touch_decode -> ai_mtp_tracker_update -> Precision Touchpad input
+ * report 1 (input mode 3) or mouse input report 6 (input mode 0) -> VHF.
+ *
+ * Input mode switches follow Microsoft "Configuration Collection": while
+ * contacts are down a switch first reports every contact and button up
+ * through the collection that was in use, sends nothing more until all
+ * contacts are up, and only then reports through the new collection
+ * (contacts still down at the switch stay suppressed until they lift).
+ *
+ * Diagnostics (AppleInputDiag, snapshot v4):
+ *   TrackpadActiveCount     contacts with Tip set in the last frame
+ *   TrackpadAdmittedCount   of those, contacts with Confidence set (not palms)
+ *   TrackpadSuppressedCount contacts beyond the fifth or held over a mode switch
  */
 #include "apple_input_device.h"
-
-#define AI_TRACKPAD_VHF_FAILURE_LIMIT 3u
 
 static VOID AiCounterIncrement(ULONGLONG *Counter)
 {
@@ -45,99 +51,181 @@ static VOID AiTrackpadReject(PAI_DEVICE_CONTEXT Context,
     Context->Diagnostics.TrackpadLastRejection = (ULONG)Reason;
 }
 
-NTSTATUS AiTrackpadPipelineProcess(
-    PAI_DEVICE_CONTEXT Context, const UCHAR *Payload, SIZE_T Length)
+static BOOLEAN AiTrackpadPipelineOpen(PAI_DEVICE_CONTEXT Context)
 {
-    struct ai_apple_trackpad_frame native_frame;
-    struct ai_trackpad_output_frame output_frame;
-    struct ai_ptp_feature_state features;
-    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
-    enum ai_status protocol_status;
-    size_t report_length = 0;
-    bool neutral_required;
-    KIRQL old_irql;
-    NTSTATUS status;
+    return Context->TrackpadInit.phase == AI_TRACKPAD_INIT_READY &&
+           !Context->TransportOnly && Context->PublishTrackpad &&
+           !Context->TrackpadPublicationFailed &&
+           Context->TrackpadVhfState == AiVhfRunning;
+}
 
-    if (!Context || !Payload)
-        return STATUS_INVALID_PARAMETER;
-    if (Context->TrackpadInit.phase != AI_TRACKPAD_INIT_READY ||
-        Context->TransportOnly || !Context->PublishTrackpad ||
-        Context->TrackpadPublicationFailed ||
-        Context->TrackpadVhfState != AiVhfRunning)
-        return STATUS_SUCCESS;
+static VOID AiTrackpadSubmit(PAI_DEVICE_CONTEXT Context, const UCHAR *Report,
+                             SIZE_T Length)
+{
+    NTSTATUS status = AiVhfFrontendSubmitTrackpad(Context, Report, Length);
 
-    protocol_status = ai_apple_trackpad_decode(Payload, Length,
-                                                &native_frame);
-    if (protocol_status != AI_OK) {
-        AiTrackpadReject(Context, AiTrackpadRejectDecode);
-        return STATUS_SUCCESS;
-    }
-    AiCounterIncrement(&Context->Diagnostics.TrackpadReportDecodedCount);
-    protocol_status = ai_trackpad_tracker_update(
-        &Context->TrackpadTracker, &native_frame, &output_frame);
-    if (protocol_status != AI_OK) {
-        AiTrackpadReject(Context, AiTrackpadRejectTrack);
-        return STATUS_SUCCESS;
-    }
-    Context->Diagnostics.TrackpadActiveCount = output_frame.active_count;
-    Context->Diagnostics.TrackpadAdmittedCount = output_frame.active_count;
-    Context->Diagnostics.TrackpadSuppressedCount =
-        output_frame.suppressed_count;
-
-    KeAcquireSpinLock(&Context->TrackpadVhf.FeatureLock, &old_irql);
-    Context->TrackpadVhf.ContactsActive =
-        output_frame.active_count != 0u ? TRUE : FALSE;
-    (VOID)ai_ptp_feature_contacts_update(
-        &Context->TrackpadVhf.Features,
-        output_frame.active_count != 0u);
-    features = Context->TrackpadVhf.Features;
-    neutral_required = Context->TrackpadVhf.NeutralRequired ? true : false;
-    Context->TrackpadVhf.NeutralRequired = FALSE;
-    if (ai_ptp_feature_take_neutral(&Context->TrackpadVhf.Features))
-        neutral_required = true;
-    KeReleaseSpinLock(&Context->TrackpadVhf.FeatureLock, old_irql);
-
-    protocol_status = ai_ptp_encode_input(
-        &Context->TrackpadAxisContract, &output_frame,
-        AiTrackpadNextScanTime(Context), &features,
-        report, sizeof(report), &report_length);
-    if (protocol_status != AI_OK) {
-        AiTrackpadReject(Context, AiTrackpadRejectEncode);
-        return STATUS_SUCCESS;
-    }
-    if (neutral_required) {
-        protocol_status = ai_ptp_encode_neutral(
-            Context->TrackpadScanTime100us,
-            report, sizeof(report), &report_length);
-        if (protocol_status != AI_OK) {
-            AiTrackpadReject(Context, AiTrackpadRejectEncode);
-            return STATUS_SUCCESS;
-        }
-    }
-    if (!report_length)
-        return STATUS_SUCCESS;
-
-    status = AiVhfFrontendSubmitTrackpad(
-        Context, report, report_length);
     Context->Diagnostics.TrackpadVhfLastStatus = status;
     if (NT_SUCCESS(status)) {
         Context->TrackpadConsecutiveSubmissionFailures = 0;
         Context->Diagnostics.TrackpadLastRejection = AiTrackpadRejectNone;
-        AiCounterIncrement(
-            &Context->Diagnostics.TrackpadReportSubmittedCount);
-        return STATUS_SUCCESS;
+        AiCounterIncrement(&Context->Diagnostics.TrackpadReportSubmittedCount);
+        return;
     }
-
-    AiCounterIncrement(
-        &Context->Diagnostics.TrackpadVhfSubmissionFailureCount);
+    /*
+     * The VHF device stays: a full VHF queue or a device that is going away
+     * loses this report only. (The J313 build tears the device down.)
+     */
+    AiCounterIncrement(&Context->Diagnostics.TrackpadVhfSubmissionFailureCount);
     AiTrackpadReject(Context, AiTrackpadRejectSubmit);
     Context->TrackpadConsecutiveSubmissionFailures++;
-    if (Context->TrackpadConsecutiveSubmissionFailures >=
-        AI_TRACKPAD_VHF_FAILURE_LIMIT) {
-        Context->TrackpadPublicationFailed = TRUE;
-        AiVhfFrontendStopTrackpad(Context);
+}
+
+/*
+ * Report every contact and the button up through the collection of Mode, and
+ * keep contacts that are still down out of later reports. Current is this
+ * frame's tracker output (its contacts, lifted ones included, are the ones
+ * Windows knows about), or NULL outside a frame.
+ */
+static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode,
+                              const struct ai_mtp_out_frame *Current)
+{
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    size_t length = 0;
+
+    if (Mode == 3u) {
+        struct ai_ptp_feature_state all;
+        struct ai_mtp_out_frame frame;
+        UCHAR index;
+
+        if (Current) {
+            frame = *Current;
+            frame.button = false;
+            frame.active_count = 0;
+            frame.confident_count = 0;
+            for (index = 0; index < frame.count; index++)
+                frame.contacts[index].tip = false;
+        } else {
+            ai_mtp_tracker_release(&Context->MtpTracker, &frame);
+        }
+        ai_ptp_feature_init(&all);
+        all.input_mode = 3u;
+        if (frame.count == 0u && Context->TrackpadLastReportEmpty)
+            length = 0;
+        else if (ai_mtp_ptp_encode(&Context->TrackpadAxisContract, &frame,
+                                   AiTrackpadNextScanTime(Context), &all,
+                                   report, sizeof(report), &length) != AI_OK)
+            length = 0;
+    } else if (Context->MtpMouse.buttons != 0u) {
+        if (ai_mtp_mouse_encode_release(&Context->MtpMouse, report,
+                                        sizeof(report), &length) != AI_OK)
+            length = 0;
     }
+    ai_mtp_tracker_suppress(&Context->MtpTracker);
+    ai_mtp_mouse_reset(&Context->MtpMouse);
+    Context->TrackpadLastReportEmpty = TRUE;
+    if (length)
+        AiTrackpadSubmit(Context, report, length);
+}
+
+NTSTATUS AiTrackpadPipelineProcessMtp(
+    PAI_DEVICE_CONTEXT Context, const UCHAR *Report, SIZE_T Length)
+{
+    struct ai_mtp_frame frame;
+    struct ai_mtp_out_frame output;
+    struct ai_ptp_feature_state features;
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    size_t report_length = 0;
+    enum ai_status protocol_status;
+    bool neutral_required;
+    KIRQL old_irql;
+
+    if (!Context || !Report)
+        return STATUS_INVALID_PARAMETER;
+    if (!AiTrackpadPipelineOpen(Context))
+        return STATUS_SUCCESS;
+
+    if (ai_mtp_touch_decode(Report, Length, &frame) != AI_OK) {
+        AiTrackpadReject(Context, AiTrackpadRejectDecode);
+        return STATUS_SUCCESS;
+    }
+    AiCounterIncrement(&Context->Diagnostics.TrackpadReportDecodedCount);
+    if (ai_mtp_tracker_update(&Context->MtpTracker, &frame, &output) != AI_OK) {
+        ai_mtp_tracker_reset(&Context->MtpTracker);
+        AiTrackpadReject(Context, AiTrackpadRejectTrack);
+        return STATUS_SUCCESS;
+    }
+    Context->Diagnostics.TrackpadActiveCount = output.active_count;
+    Context->Diagnostics.TrackpadAdmittedCount = output.confident_count;
+    Context->Diagnostics.TrackpadSuppressedCount = output.suppressed_count;
+
+    KeAcquireSpinLock(&Context->TrackpadVhf.FeatureLock, &old_irql);
+    /* Physically down, suppressed and palm contacts included. */
+    Context->TrackpadVhf.ContactsActive = frame.count != 0u ? TRUE : FALSE;
+    (VOID)ai_ptp_feature_contacts_update(&Context->TrackpadVhf.Features,
+                                         frame.count != 0u);
+    neutral_required = Context->TrackpadVhf.NeutralRequired ? true : false;
+    Context->TrackpadVhf.NeutralRequired = FALSE;
+    if (ai_ptp_feature_take_neutral(&Context->TrackpadVhf.Features))
+        neutral_required = true;
+    features = Context->TrackpadVhf.Features;
+    KeReleaseSpinLock(&Context->TrackpadVhf.FeatureLock, old_irql);
+
+    if (neutral_required) {
+        AiTrackpadRelease(Context, Context->TrackpadReportedMode, &output);
+        return STATUS_SUCCESS;
+    }
+    if (features.mode_change_pending)
+        return STATUS_SUCCESS;
+    if (features.input_mode != Context->TrackpadReportedMode) {
+        /*
+         * The switch took effect with nothing down (or after the release
+         * above): the contacts of this frame touched down afterwards and
+         * belong to the new collection; only the mouse state starts over.
+         */
+        ai_mtp_mouse_reset(&Context->MtpMouse);
+        Context->TrackpadLastReportEmpty = TRUE;
+        Context->TrackpadReportedMode = features.input_mode;
+    }
+
+    if (features.input_mode == 3u) {
+        /*
+         * After a report with no contact down and no button (lifts included)
+         * Windows has nothing held: further empty frames are not reported.
+         */
+        BOOLEAN empty = output.active_count == 0u && !output.button;
+
+        if (empty && output.count == 0u && Context->TrackpadLastReportEmpty)
+            return STATUS_SUCCESS;
+        protocol_status = ai_mtp_ptp_encode(
+            &Context->TrackpadAxisContract, &output,
+            AiTrackpadNextScanTime(Context), &features,
+            report, sizeof(report), &report_length);
+        if (protocol_status == AI_OK && report_length)
+            Context->TrackpadLastReportEmpty = empty;
+    } else {
+        protocol_status = ai_mtp_mouse_encode(
+            &Context->MtpMouse, &Context->TrackpadAxisContract, &output,
+            &features, report, sizeof(report), &report_length);
+    }
+    if (protocol_status != AI_OK) {
+        AiTrackpadReject(Context, AiTrackpadRejectEncode);
+        return STATUS_SUCCESS;
+    }
+    if (report_length)
+        AiTrackpadSubmit(Context, report, report_length);
     return STATUS_SUCCESS;
+}
+
+/* Dx: report everything up through the collection in use; tracking restarts at D0. */
+VOID AiTrackpadPipelineQuiesce(PAI_DEVICE_CONTEXT Context)
+{
+    if (!Context)
+        return;
+    if (AiTrackpadPipelineOpen(Context))
+        AiTrackpadRelease(Context, Context->TrackpadReportedMode, NULL);
+    ai_mtp_tracker_reset(&Context->MtpTracker);
+    ai_mtp_mouse_reset(&Context->MtpMouse);
+    Context->TrackpadLastReportEmpty = TRUE;
 }
 
 VOID AiTrackpadRecordAxisDiagnostics(PAI_DEVICE_CONTEXT Context)

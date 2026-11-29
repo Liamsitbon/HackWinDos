@@ -558,8 +558,214 @@ static void test_battery_regs(void)
     assert(DCHID_BATT_BASE + 4 * DCHID_BATT_NREGS <= 0x400 && DCHID_BATT_BASE >= 0x50);
 }
 
+static void test_led_map(void)
+{
+    struct dchid_led_map m;
+    u8 out[8];
+
+    /* MTP-shaped keyboard: LEDs at bits 0-4 of output report 1 (1 byte) */
+    assert(dchid_hid_find_leds(apple_like_kbd, sizeof(apple_like_kbd), &m) && m.found);
+    assert(m.report_id == 1 && m.bytes == 1);
+    for (int l = 0; l < DCHID_LED_COUNT; l++)
+        assert(m.bit[l] == l);
+    assert(dchid_led_report(&m, 0x02, out, sizeof(out)) == 2); /* Caps Lock */
+    assert(out[0] == 1 && out[1] == 0x02);
+    assert(dchid_led_report(&m, 0x1f, out, sizeof(out)) == 2 && out[1] == 0x1f);
+    assert(dchid_led_report(&m, 0x00, out, sizeof(out)) == 2 && out[1] == 0x00);
+    assert(dchid_led_report(&m, 0x02, out, 1) == 0); /* no room */
+
+    /* the guest descriptor has the same boot-keyboard LED output report 1 */
+    assert(dchid_hid_find_leds(dchid_guest_kbd_desc, dchid_guest_kbd_desc_len, &m) && m.found);
+    assert(m.report_id == DCHID_KBD_REPORT_ID && m.bytes == 1);
+    assert(m.bit[DCHID_LED_CAPS] == 1 && m.bit[0] == 0 && m.bit[4] == 4);
+
+    /* Caps Lock after padding, no report ids: bit 3 of a 1-byte report */
+    const u8 d[] = {0x05, 0x08, 0x75, 0x01, 0x95, 0x02, 0x91, 0x01, /* 2 bits padding */
+                    0x95, 0x01, 0x09, 0x01, 0x91, 0x02,             /* Num Lock at bit 2 */
+                    0x09, 0x02, 0x91, 0x02,                         /* Caps Lock at bit 3 */
+                    0x95, 0x04, 0x91, 0x01};
+    assert(dchid_hid_find_leds(d, sizeof(d), &m) && m.found);
+    assert(m.report_id == 0 && m.bytes == 1);
+    assert(m.bit[0] == 2 && m.bit[DCHID_LED_CAPS] == 3 && m.bit[2] == -1);
+    assert(dchid_led_report(&m, 0x03, out, sizeof(out)) == 1 && out[0] == 0x0c);
+
+    /* no LED output: parses, nothing found, no report */
+    const u8 none[] = {0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01, 0x05, 0x07, 0x75, 0x08,
+                       0x95, 0x01, 0x81, 0x00, 0xc0};
+    assert(dchid_hid_find_leds(none, sizeof(none), &m) && !m.found);
+    assert(dchid_led_report(&m, 0x02, out, sizeof(out)) == 0);
+    /* LED usages on an input item do not count */
+    const u8 input[] = {0x05, 0x08, 0x09, 0x02, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02};
+    assert(dchid_hid_find_leds(input, sizeof(input), &m) && !m.found);
+    /* malformed */
+    const u8 bad[] = {0x05};
+    assert(!dchid_hid_find_leds(bad, sizeof(bad), &m) && !m.found);
+    assert(!dchid_hid_find_leds(NULL, 4, &m));
+}
+
+static void test_guest_keyboard_output_report(void)
+{
+    struct ai_hid_input_contract c;
+    /* the LED output report does not change the input contract Windows checks */
+    assert(ai_hid_input_contract_parse(dchid_guest_kbd_desc, dchid_guest_kbd_desc_len, &c) ==
+           AI_OK);
+    assert(c.bytes_by_id[DCHID_KBD_REPORT_ID] == DCHID_KBD_REPORT_LEN);
+    assert(c.bytes_by_id[DCHID_CONSUMER_REPORT_ID] == DCHID_CONSUMER_REPORT_LEN);
+    /* Output (Data,Var,Abs) with 5 one-bit LED usages, 3 bits padding */
+    const u8 led[] = {0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x25, 0x01, 0x75, 0x01,
+                      0x95, 0x05, 0x91, 0x02, 0x95, 0x03, 0x91, 0x01};
+    int found = 0;
+    for (size_t i = 0; i + sizeof(led) <= dchid_guest_kbd_desc_len; i++)
+        if (!memcmp(dchid_guest_kbd_desc + i, led, sizeof(led)))
+            found++;
+    assert(found == 1);
+}
+
+static void test_fn_lock(void)
+{
+    struct dchid_fn_state st;
+    u8 r[DCHID_KBD_REPORT_LEN], c[DCHID_CONSUMER_REPORT_LEN];
+
+    memset(&st, 0, sizeof(st));
+    /* Esc alone is Esc */
+    kbd(r, DCHID_KEY_ESC, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(r[3] == DCHID_KEY_ESC && !st.fnlock);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+
+    /* Fn+Esc: lock on, Esc never reaches the guest, also after Fn goes up */
+    kbd(r, DCHID_KEY_ESC, 0);
+    dchid_kbd_fn_translate(&st, r, true);
+    assert(st.fnlock && r[3] == 0 && r[4] == 0);
+    kbd(r, DCHID_KEY_ESC, 0x04); /* 'a' pressed meanwhile moves up */
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(r[3] == 0x04 && r[4] == 0 && st.fnlock);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(!dchid_kbd_fn_media(&st, r, c) && r[3] == 0);
+
+    /* lock on: F12 alone = Volume Up, Fn+F12 = F12 */
+    kbd(r, DCHID_KEY_F12, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c) && c[1] == 0xe9 && c[2] == 0);
+    assert(r[3] == 0);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c) && c[1] == 0);
+    kbd(r, DCHID_KEY_F12, 0);
+    dchid_kbd_fn_translate(&st, r, true);
+    assert(!dchid_kbd_fn_media(&st, r, c) && r[3] == DCHID_KEY_F12);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    /* F1 alone = Brightness Down (consumer 0x70) with the lock on */
+    kbd(r, DCHID_KEY_F1, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c) && c[1] == 0x70 && c[2] == 0);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c));
+    /* the lock does not touch the other Fn keys: Backspace alone stays Backspace */
+    kbd(r, 0x2a, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(r[3] == 0x2a);
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    /* a held key keeps its meaning across a toggle */
+    kbd(r, DCHID_KEY_F12, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c) && c[1] == 0xe9);
+    kbd(r, DCHID_KEY_F12, DCHID_KEY_ESC); /* Fn+Esc while F12 held: lock off */
+    dchid_kbd_fn_translate(&st, r, true);
+    assert(!st.fnlock && r[4] == 0);
+    assert(!dchid_kbd_fn_media(&st, r, c) && r[3] == 0); /* still Volume Up */
+    kbd(r, 0, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(dchid_kbd_fn_media(&st, r, c) && c[1] == 0);
+    /* lock off again: F12 alone is F12 */
+    kbd(r, DCHID_KEY_F12, 0);
+    dchid_kbd_fn_translate(&st, r, false);
+    assert(!dchid_kbd_fn_media(&st, r, c) && r[3] == DCHID_KEY_F12);
+    /* rollover codes stay in place */
+    kbd(r, 0x01, 0x01);
+    dchid_kbd_fn_translate(&st, r, true);
+    assert(r[3] == 0x01 && r[4] == 0x01);
+}
+
+static void test_globe(void)
+{
+    struct dchid_fn_state st;
+    u8 r[DCHID_KBD_REPORT_LEN];
+    u8 g[DCHID_GLOBE_REPORTS][DCHID_KBD_REPORT_LEN];
+
+    memset(&st, 0, sizeof(st));
+    kbd(r, 0, 0);
+    /* tap: Fn down, Fn up with nothing in between */
+    assert(!dchid_kbd_globe(&st, r, true));
+    assert(dchid_kbd_globe(&st, r, false));
+    /* Fn held across reports is still a tap */
+    assert(!dchid_kbd_globe(&st, r, true));
+    assert(!dchid_kbd_globe(&st, r, true));
+    assert(dchid_kbd_globe(&st, r, false));
+    /* Fn+key: no tap, even after the key went up before Fn */
+    assert(!dchid_kbd_globe(&st, r, true));
+    kbd(r, 0x2a, 0);
+    assert(!dchid_kbd_globe(&st, r, true));
+    kbd(r, 0, 0);
+    assert(!dchid_kbd_globe(&st, r, true));
+    assert(!dchid_kbd_globe(&st, r, false));
+    /* Fn with a modifier held (Shift+Fn), or pressed while a key is down */
+    r[1] = 0x02;
+    assert(!dchid_kbd_globe(&st, r, true));
+    r[1] = 0;
+    assert(!dchid_kbd_globe(&st, r, false));
+    kbd(r, 0x04, 0);
+    assert(!dchid_kbd_globe(&st, r, true));
+    kbd(r, 0, 0);
+    assert(!dchid_kbd_globe(&st, r, true));
+    assert(!dchid_kbd_globe(&st, r, false));
+    /* Fn released in the same report that presses a key */
+    assert(!dchid_kbd_globe(&st, r, true));
+    kbd(r, 0x04, 0);
+    assert(!dchid_kbd_globe(&st, r, false));
+    kbd(r, 0, 0);
+    assert(!dchid_kbd_globe(&st, r, false));
+    /* Win+Space: press with Left GUI, then GUI+Space; the caller's report releases both */
+    dchid_kbd_globe_reports(g);
+    assert(g[0][0] == DCHID_KBD_REPORT_ID && g[0][1] == 0x08 && g[0][3] == 0);
+    assert(g[1][0] == DCHID_KBD_REPORT_ID && g[1][1] == 0x08 && g[1][3] == 0x2c);
+    for (int b = 4; b < DCHID_KBD_REPORT_LEN; b++)
+        assert(g[0][b] == 0 && g[1][b] == 0);
+}
+
+static void test_iso_german(void)
+{
+    /*
+     * German Apple ISO keyboard: the key left of 1 (^) reports 0x64 and the key
+     * right of left Shift (<>) reports 0x35; after the swap Windows' German
+     * layout gets 0x35 (^) and 0x64 (<>) like on a PC keyboard. Right Option
+     * stays Right Alt (modifier bit 6) = AltGr in that layout.
+     */
+    u8 r[DCHID_KBD_REPORT_LEN] = {1, 0x40, 0, 0x64, 0, 0, 0, 0, 0, 0}; /* AltGr + ^ key */
+    dchid_kbd_iso_swap(r);
+    assert(r[1] == 0x40 && r[3] == 0x35);
+    u8 s[DCHID_KBD_REPORT_LEN] = {1, 0x40, 0, 0x35, 0, 0, 0, 0, 0, 0}; /* AltGr + <> = | */
+    dchid_kbd_iso_swap(s);
+    assert(s[1] == 0x40 && s[3] == 0x64);
+    /* the Fn layer runs after the swap and leaves both alone */
+    struct dchid_fn_state st;
+    memset(&st, 0, sizeof(st));
+    dchid_kbd_fn_translate(&st, s, true);
+    assert(s[3] == 0x64);
+}
+
 int main(void)
 {
+    test_led_map();
+    test_guest_keyboard_output_report();
+    test_fn_lock();
+    test_globe();
+    test_iso_german();
     test_fn_backlight();
     test_battery_regs();
     test_fn_media();

@@ -14,6 +14,15 @@
 #if AI_ENABLE_TRACKPAD_CAPTURE
 #include "apple_input_capture.h"
 #endif
+/*
+ * AI_J613_AVHD: the AppleMtpInput (J613, m1n1 AVHD) build. Its trackpad
+ * reports through the version 2 descriptor (Precision Touchpad + mouse
+ * collection), its VHF devices live as long as the WDF device, and the
+ * keyboard takes LED output reports. The J313 build is unchanged without it.
+ */
+#ifdef AI_J613_AVHD
+#include "apple_mtp_ptp_descriptor.h"
+#endif
 
 enum AI_VHF_STATE {
     AiVhfAbsent,
@@ -30,7 +39,11 @@ typedef struct _AI_TRACKPAD_VHF_STATE {
     struct ai_ptp_feature_state Features;
     BOOLEAN ContactsActive;
     BOOLEAN NeutralRequired;
+#ifdef AI_J613_AVHD
+    UCHAR ReportDescriptor[AI_MTP_PTP_DESCRIPTOR_SIZE];
+#else
     UCHAR ReportDescriptor[AI_PTP_DESCRIPTOR_SIZE];
+#endif
 } AI_TRACKPAD_VHF_STATE, *PAI_TRACKPAD_VHF_STATE;
 
 typedef struct _AI_DEVICE_CONTEXT {
@@ -82,6 +95,23 @@ typedef struct _AI_DEVICE_CONTEXT {
     BOOLEAN TrackpadPublicationFailed;
     /* J613 AVHD only (device_avhd.c / transport_avhd.c). */
     ULONG AvhdStartFlags;       /* AI_AVHD_START_FLAG_*: NO_INTERRUPT => poll */
+#ifdef AI_J613_AVHD
+    /* Guards AvhdRegisters against unmapping for the VHF LED callback. */
+    KSPIN_LOCK AvhdRegisterLock;
+    ULONG AvhdVersion;
+    UCHAR KeyboardLeds;           /* last LED output report byte from Windows */
+    BOOLEAN KeyboardPublicationFailed;
+    BOOLEAN TrackpadLastReportEmpty;
+    UCHAR TrackpadReportedMode;   /* collection the last report went to */
+    ULONG KeyboardVhfFailures;
+    ULONG TrackpadVhfFailures;
+    ULONGLONG KeyboardVhfRetryMs;
+    ULONGLONG TrackpadVhfRetryMs;
+    ULONGLONG TransportStartMs;
+    ULONG StaleReportsDiscarded;
+    struct ai_mtp_tracker MtpTracker;
+    struct ai_mtp_mouse_state MtpMouse;
+#endif
 } AI_DEVICE_CONTEXT, *PAI_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(AI_DEVICE_CONTEXT, AiGetDeviceContext)
@@ -150,6 +180,19 @@ NTSTATUS AiVhfFrontendSubmitTrackpad(PAI_DEVICE_CONTEXT Context,
                                      const UCHAR *Report, SIZE_T Length);
 VOID AiVhfFrontendStop(PAI_DEVICE_CONTEXT Context);
 VOID AiVhfFrontendStopTrackpad(PAI_DEVICE_CONTEXT Context);
+#ifdef AI_J613_AVHD
+EVT_WDF_OBJECT_CONTEXT_CLEANUP AiAvhdEvtDeviceCleanup;
+EVT_VHF_ASYNC_OPERATION AiKeyboardVhfWriteReport;
+/* Create whatever VHF device is due (bounded retries with back-off). */
+NTSTATUS AiVhfFrontendPublish(PAI_DEVICE_CONTEXT Context, ULONGLONG NowMs);
+/* Dx: report every key, contact and button up; the VHF devices stay. */
+VOID AiVhfFrontendQuiesce(PAI_DEVICE_CONTEXT Context);
+NTSTATUS AiTrackpadPipelineProcessMtp(PAI_DEVICE_CONTEXT Context,
+                                      const UCHAR *Report, SIZE_T Length);
+VOID AiTrackpadPipelineQuiesce(PAI_DEVICE_CONTEXT Context);
+/* Forward the keyboard LED byte to m1n1 (AVHD VERSION 2+); any IRQL <= DISPATCH. */
+VOID AiAvhdWriteKeyboardLeds(PAI_DEVICE_CONTEXT Context, UCHAR Leds);
+#endif
 #if AI_ENABLE_TRACKPAD_CAPTURE
 NTSTATUS AiTrackpadCaptureInitialize(WDFDEVICE Device,
                                      PAI_DEVICE_CONTEXT Context);
