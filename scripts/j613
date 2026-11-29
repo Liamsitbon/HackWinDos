@@ -11,6 +11,7 @@
 #   j613 mtp off|on  skip / allow the keyboard+trackpad (MTP) bring-up in m1n1
 #   j613 screen on|off  show Windows on the Air's own screen (copy to the boot framebuffer)
 #   j613 usb reset|normal  experimental guest-USB reset at Windows' xHCI start
+#   j613 usb hotplug [on|watch|off]  experimental: plug/unplug USB devices while Windows runs
 #   j613 battery on|off  experimental battery % in Windows (m1n1 reads the SMC)
 #   j613 kbdlight on|off  experimental keyboard backlight (Fn+F5 darker, Fn+F6 brighter)
 #   j613 clock off|on|YYYY-MM-DD  Windows clock: off = the old 2019/2024 clock (gets past
@@ -54,8 +55,18 @@ case "${1:-help}" in
     usb)   mkdir -p firmware
            case "${2:-}" in
                reset)  touch firmware/usb-reset; echo "guest USB: ordered reset ON for the next runs (experimental, build 40+)" ;;
-               normal) rm -f firmware/usb-reset; echo "guest USB: ordered reset off" ;;
-               *)      [ -e firmware/usb-reset ] && echo "usb: reset" || echo "usb: normal" ;;
+               hotplug) case "${3:-on}" in
+                            on)    echo on > firmware/usb-hotplug
+                                   echo "guest USB: hot-plug ON for the next runs (experimental; includes the ordered reset)"
+                                   echo "after a run: j613 input (USB hot-plug section)" ;;
+                            watch) echo watch > firmware/usb-hotplug
+                                   echo "guest USB: hot-plug WATCH for the next runs (logs plug/unplug only, Windows untouched)" ;;
+                            off)   rm -f firmware/usb-hotplug; echo "guest USB: hot-plug off" ;;
+                            *)     echo "j613 usb hotplug [on|watch|off]"; exit 1 ;;
+                        esac ;;
+               normal) rm -f firmware/usb-reset firmware/usb-hotplug; echo "guest USB: ordered reset and hot-plug off" ;;
+               *)      if [ -e firmware/usb-hotplug ]; then echo "usb: hotplug $(cat firmware/usb-hotplug)"
+                       elif [ -e firmware/usb-reset ]; then echo "usb: reset"; else echo "usb: normal"; fi ;;
            esac ;;
     battery) mkdir -p firmware
            case "${2:-}" in
@@ -115,6 +126,7 @@ except ValueError as e: sys.exit(str(e))' "$2"; } || exit 1
            [ -e firmware/tpmtfw-j613.bin ] && echo "trackpad fw: present" || echo "trackpad fw: absent (trackpad off)"
            [ -e firmware/screen-on ] && echo "Air screen : on" || echo "Air screen : off"
            [ -e firmware/usb-reset ] && echo "USB reset  : on (experimental)" || echo "USB reset  : off"
+           [ -e firmware/usb-hotplug ] && echo "USB hotplug: $(cat firmware/usb-hotplug) (experimental)" || echo "USB hotplug: off"
            [ -e firmware/battery ] && echo "battery    : on (experimental)" || echo "battery    : off"
            [ -e firmware/kbdlight ] && echo "kbdlight   : on (experimental)" || echo "kbdlight   : off"
            [ -e firmware/clock ] && echo "clock      : $(cat firmware/clock) (j613 clock on = real time)" || echo "clock      : real time"

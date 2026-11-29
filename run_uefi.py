@@ -444,6 +444,25 @@ if (os.environ.get("J613_USB_RESET") == "1" or
     except Exception as e:  # older m1n1 without P_HV_USB_RESET_MODE
         print(f"WARNING: this m1n1 cannot do the ordered USB reset ({e})")
 
+# `j613 usb hotplug [watch]`: m1n1 watches the guest port's PD chip (hpm1, read-only) and on
+# a cable event asks Windows to reset the xHCI (USBSTS.HCE + IRQ), then runs the ordered
+# reset above at that reset ("usbhp:" lines in hv.log). watch = log the events only.
+# Experimental, off by default (tools/j613/usb_hotplug.py).
+try:
+    from tools.j613 import usb_hotplug as _usbhp
+    _usbhp_mode = _usbhp.mode_from(os.environ, pathlib.Path(__file__).resolve().parent / "firmware")
+except ValueError as e:
+    print(f"WARNING: {e}; USB hot-plug stays off")
+    _usbhp_mode = 0
+if _usbhp_mode:
+    try:
+        if p.hv_usb_hotplug_mode(_usbhp_mode) == 1:
+            print(f"Guest USB hot-plug: {_usbhp.describe(_usbhp_mode)} (hv.log 'usbhp:')")
+        else:
+            print("WARNING: m1n1 rejected the USB hot-plug mode")
+    except Exception as e:  # older m1n1 without P_HV_USB_HOTPLUG_MODE
+        print(f"WARNING: this m1n1 cannot do USB hot-plug ({e})")
+
 # `j613 battery on`: SMC battery keys (read-only) -> Windows battery/AC (ACPI BAT0/ADP1
 # on the AVHD page). Off by default: it talks to the SMC while Windows runs.
 if (os.environ.get("J613_BATTERY") == "1" or

@@ -1,0 +1,29 @@
+TTY> dchid: AVHD device at 0x5300000000, GSIV 65
+TTY> dchid: bring-up done, keyboard ready
+TTY> usbhp: mode ON (cable event -> HCE to Windows -> ordered reset at its controller reset; ordered reset ON)
+TTY> usbhp: hpm1 initial status=0x100248fd data=0x00000011 int_event=0x0000000000000000 plug=1 conn=6 source DFP(host) usb2=1 usb3=0
+TTY> HV: DWC3 replay #1 GCTL 0x30c11004 -> 0x30c11004 GUSB2PHYCFG=0x102400
+TTY> usbhp: OS/firmware controller reset (not ours)
+TTY> usb: ordered guest-port reset (Linux atcphy order, T8122 EVT_USB2_CTL)
+TTY> usb: ordered reset done: GCTL=0x30c11004 GUSB2PHYCFG=0x102400 SIG=0x1c1700f aon=0x1
+TTY> HV: DWC3 replay #2 GCTL 0x30c11004 -> 0x30c11004 GUSB2PHYCFG=0x102400
+TTY> usbhp: hpm1 raw status 0x100248fd -> 0x10000000 data 0x00000000 (t=61234 ms)
+TTY> usbhp: event #1 detach status=0x10000000 data=0x00000000 int_event=0x0000000000000002 plug=0 conn=0 sink UFP(device) usb2=0 usb3=0
+TTY> usbhp: signal #1 for the detach: USBSTS.HCE + EINT + IMAN0.IP shown to Windows (asks for a controller reset)
+TTY> usbhp: xHCI interrupt (vINTID 857) sent: HCE
+TTY> usbhp: Windows read IMAN0 hw=0x2 shown=0x3
+TTY> usbhp: Windows read USBSTS hw=0x0 shown=0x1008
+TTY> usbhp: Windows wrote USBSTS 0x8
+TTY> usbhp: Windows reset the controller 37 ms after HCE (USBSTS read 2 times): ordered PHY + DWC3 reset follows
+TTY> usb: ordered guest-port reset (Linux atcphy order, T8122 EVT_USB2_CTL)
+TTY> usb: ordered reset done: GCTL=0x30c11004 GUSB2PHYCFG=0x102400 SIG=0x1c1700f aon=0x1
+TTY> usbhp: RESULT detach OK: controller reset, no device on the port P1=0x2a0 P2=0xe0002a0
+TTY> usbhp: hpm1 raw status 0x10000000 -> 0x100248fd data 0x00000011 (t=75012 ms)
+TTY> usbhp: event #2 attach status=0x100248fd data=0x00000011 int_event=0x0000000000000002 plug=1 conn=6 source DFP(host) usb2=1 usb3=0
+TTY> usbhp: signal #2 for the attach: USBSTS.HCE + EINT + IMAN0.IP shown to Windows (asks for a controller reset)
+TTY> usbhp: xHCI interrupt (vINTID 857) sent: HCE
+TTY> usbhp: Windows reset the controller 41 ms after HCE (USBSTS read 1 times): ordered PHY + DWC3 reset follows
+TTY> usb: ordered guest-port reset (Linux atcphy order, T8122 EVT_USB2_CTL)
+TTY> usb: ordered reset done: GCTL=0x30c11004 GUSB2PHYCFG=0x102400 SIG=0x1c1700f aon=0x1
+TTY> HV: xHCI Run/Stop held 310 ms P1=0x206e1 P2=0xe0002a0
+TTY> usbhp: RESULT attach OK: port connected 812 ms after Windows' controller reset P1=0x206e1 P2=0xe0002a0 irqs=14
