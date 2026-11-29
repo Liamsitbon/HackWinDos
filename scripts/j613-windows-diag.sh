@@ -85,17 +85,24 @@ fi
 if [ "$REPAIR" = 1 ]; then rm -f "$J/no-repair.flag"; else echo "owner: diagnose only" > "$J/no-repair.flag"; fi
 
 # Driver package for the repair: the same CI artifact and checksum the prep stages
-if [ "$REPAIR" = 1 ] && { [ ! -f "$W/j613-drivers/AppleMtpInput.inf" ] || ! ls "$W"/j613-drivers/*.cat >/dev/null 2>&1; } ||
-   [ ! -f "$W/AppleInputDiag.exe" ]; then
+# CI run of .github/workflows/apple-input-wdk.yml (job build-j613-mtp-arm64; the log's
+# "J613-SHA256" lines give the checksum). A staged package with another .sys is replaced.
+DRV_RUN=42415908537
+DRV_SHA=83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666
+staged_is_current() {
+    [ -f "$W/j613-drivers/AppleMtpInput.inf" ] && ls "$W"/j613-drivers/*.cat >/dev/null 2>&1 &&
+        echo "$DRV_SHA  $W/j613-drivers/AppleMtpInput.sys" | shasum -a 256 -c - >/dev/null 2>&1
+}
+if { [ "$REPAIR" = 1 ] && ! staged_is_current; } || [ ! -f "$W/AppleInputDiag.exe" ]; then
     TMPD=$(mktemp -d)
-    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/42415908537/AppleMtpInput-J613-ARM64-Debug.zip" ||
+    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/$DRV_RUN/AppleMtpInput-J613-ARM64-Debug.zip" ||
         die "driver download failed"
     unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x"
     PKG=$(dirname "$(find "$TMPD/x" -path '*AppleMtpInput/AppleMtpInput.sys' | head -1)")
     [ -f "$PKG/AppleMtpInput.inf" ] && ls "$PKG"/*.cat >/dev/null 2>&1 || die "driver package incomplete"
-    echo "83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666  $PKG/AppleMtpInput.sys" | shasum -a 256 -c - >/dev/null ||
+    echo "$DRV_SHA  $PKG/AppleMtpInput.sys" | shasum -a 256 -c - >/dev/null ||
         die "driver checksum mismatch"
-    mkdir -p "$W/j613-drivers"
+    rm -rf "$W/j613-drivers" && mkdir -p "$W/j613-drivers"
     cp "$PKG/AppleMtpInput.inf" "$PKG/AppleMtpInput.sys" "$PKG"/*.cat "$W/j613-drivers/"
     DIAG=$(find "$TMPD/x" -name AppleInputDiag.exe | head -1)
     [ -n "$DIAG" ] && cp "$DIAG" "$W/"

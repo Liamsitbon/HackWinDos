@@ -117,6 +117,12 @@ jobs:
           /p:Configuration=Debug
           /p:Platform=ARM64
 
+      - name: SHA-256 of the J613 package (pinned by scripts/j613-windows-diag.sh and j613-postcfg-prep.sh)
+        shell: pwsh
+        run: |
+          Get-ChildItem drivers/apple-input/windows/ARM64/Debug -Recurse -Include AppleMtpInput.sys,AppleMtpInput.inf,AppleMtpInput.cat |
+            ForEach-Object { "J613-SHA256 {0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower(), $_.Name }
+
       - name: Upload unsigned J613 test package
         uses: actions/upload-artifact@v4
         with:

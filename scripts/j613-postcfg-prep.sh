@@ -48,13 +48,16 @@ grep -q "<LocalAccount " /Volumes/WINSRC/oobe-unattend.xml || die "oobe-unattend
 say "WinPE scripts and first-boot answer file staged (commit ${PIN:0:7})"
 rm -rf /Volumes/WINSRC/j613-drivers
 if [ "$DRIVER" = 1 ]; then
-    # CI run 42415908537 (root f913402), artifact AppleMtpInput-J613-ARM64-Debug
+    # CI run of apple-input-wdk.yml, artifact AppleMtpInput-J613-ARM64-Debug; the same
+    # DRV_RUN/DRV_SHA as scripts/j613-windows-diag.sh
+    DRV_RUN=42415908537
+    DRV_SHA=83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666
     TMPD=$(mktemp -d)
-    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/42415908537/AppleMtpInput-J613-ARM64-Debug.zip"
+    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/$DRV_RUN/AppleMtpInput-J613-ARM64-Debug.zip"
     unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x"
     SYS=$(find "$TMPD/x" -name AppleMtpInput.sys | head -1)
     [ -n "$SYS" ] || die "driver download failed"
-    echo "83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666  $SYS" | shasum -a 256 -c - >/dev/null || die "driver checksum mismatch"
+    echo "$DRV_SHA  $SYS" | shasum -a 256 -c - >/dev/null || die "driver checksum mismatch"
     mkdir -p /Volumes/WINSRC/j613-drivers
     cp "$(dirname "$SYS")"/AppleMtpInput.inf "$(dirname "$SYS")"/AppleMtpInput.sys "$(dirname "$SYS")"/*.cat /Volumes/WINSRC/j613-drivers/
     DIAG=$(find "$TMPD/x" -name AppleInputDiag.exe | head -1); [ -n "$DIAG" ] && cp "$DIAG" /Volumes/WINSRC/

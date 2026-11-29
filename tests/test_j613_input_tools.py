@@ -116,9 +116,12 @@ def test_mac_script_pins_existing_files():
         assert (AUTO / f).exists(), f
     # same driver artifact + checksum as the prep
     prep = (ROOT / "scripts" / "j613-postcfg-prep.sh").read_text()
-    for token in ("actions/runs/42415908537",
-                  "83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666"):
-        assert token in text and token in prep
+    for var, pat in (("DRV_RUN", r"\d+"), ("DRV_SHA", r"[0-9a-f]{64}")):
+        found = [re.findall(rf"^\s*{var}=(\S+)$", t, re.M) for t in (text, prep)]
+        assert found[0] and found[0] == found[1], (var, found)
+        assert re.fullmatch(pat, found[0][0]), (var, found[0])
+    assert "actions/runs/$DRV_RUN/" in text and "actions/runs/$DRV_RUN/" in prep
+    assert '"$DRV_SHA  ' in text and '"$DRV_SHA  ' in prep
     subprocess.run(["bash", "-n", str(DIAG_SH)], check=True)
 
 
