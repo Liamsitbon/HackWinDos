@@ -38,6 +38,26 @@ for f in "$J/diag-input.txt" "$J/input-snapshot.txt" "$J/diag-appl0613.txt"; do
     printf '\n\033[1;36m================ %s (%s)\033[0m\n' "$(basename "$f")" "$(date -r "$f" '+%Y-%m-%d %H:%M')"
     tr -d '\r' < "$f" | head -n 600
 done
+# AppleMtpInput start record (Avhd* registry values, j613-input-state.cmd): the
+# reason a start failed, in one place even when the files above are long.
+for f in "$J/diag-input.txt" "$J/input-snapshot.txt"; do
+    [ -f "$f" ] && grep -q "AvhdStartReason" "$f" || continue
+    printf '\n\033[1;36m================ AppleMtpInput start record, last in %s\033[0m\n' "$(basename "$f")"
+    tr -d '\r' < "$f" | grep -E "^HKEY|Avhd(StartReason|StartStatus|StartFlags|StartSequence|RawCount|TranslatedCount|MemoryCount|InterruptCount|MemoryIndex|InterruptIndex|MappedAddress|Magic|Version|TransportStatus|(Raw|Trans)[0-7](Type|Start|Length))" |
+        grep -B1 -E "Avhd" | tail -n 70
+    reason=$(tr -d '\r' < "$f" | grep -E "AvhdStartReason" | tail -n 1 | awk '{print $NF}')
+    case "$reason" in
+        0x0) say "AppleMtpInput: resources and MAGIC OK (if still Code 10: see AvhdTransportStatus)" ;;
+        0x1) say "AppleMtpInput: Windows assigned no resources" ;;
+        0x2) say "AppleMtpInput: no memory range assigned" ;;
+        0x3) say "AppleMtpInput: no assigned memory range is the AVHD page (0x5300000000)" ;;
+        0x4) say "AppleMtpInput: memory range shorter than one 4 KiB page" ;;
+        0x5) say "AppleMtpInput: MmMapIoSpaceEx failed" ;;
+        0x6) say "AppleMtpInput: MAGIC is not 'AVHD' (reads do not reach m1n1's AVHD hook; see AvhdMagic)" ;;
+        0x7) say "AppleMtpInput: AVHD VERSION 0" ;;
+        0x8) say "AppleMtpInput: start never finished" ;;
+    esac
+done
 if [ -f "$J/jobs.log" ]; then
     printf '\n\033[1;36m================ jobs.log (last 30 lines)\033[0m\n'
     tr -d '\r' < "$J/jobs.log" | tail -n 30

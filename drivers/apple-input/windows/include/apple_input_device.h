@@ -80,6 +80,8 @@ typedef struct _AI_DEVICE_CONTEXT {
     BOOLEAN PublishKeyboard;
     BOOLEAN PublishTrackpad;
     BOOLEAN TrackpadPublicationFailed;
+    /* J613 AVHD only (device_avhd.c / transport_avhd.c). */
+    ULONG AvhdStartFlags;       /* AI_AVHD_START_FLAG_*: NO_INTERRUPT => poll */
 } AI_DEVICE_CONTEXT, *PAI_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(AI_DEVICE_CONTEXT, AiGetDeviceContext)

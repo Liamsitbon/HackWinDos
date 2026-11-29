@@ -156,7 +156,9 @@ python_is_compatible() {
 }
 
 MU_PYTHON_SELECTED='<python3.10-through-3.12>'
-if [ "$DRY_RUN" != 1 ] || [ "$CHECK_PYTHON" = 1 ]; then
+# Only the Mu build needs this interpreter: an explicit m1n1-only build
+# (STANDALONE_SKIP_MU=1, `j613 build`) must not stop on the host's Python version.
+if { [ "$DRY_RUN" != 1 ] && [ "${STANDALONE_SKIP_MU:-0}" != 1 ]; } || [ "$CHECK_PYTHON" = 1 ]; then
     MU_PYTHON_SELECTED=
     if [ -n "${MU_PYTHON:-}" ]; then
         if ! python_is_compatible "$MU_PYTHON"; then

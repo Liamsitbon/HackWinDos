@@ -8,6 +8,19 @@
           <Order>1</Order>
           <Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
+        <!-- Local passwords never expire: the guest clock can jump years forward (no RTC
+             before build 47), and an expired password stops the passwordless autologon. -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>net accounts /maxpwage:unlimited</Path>
+        </RunSynchronousCommand>
+        <!-- "Always wait for the network at computer startup and logon": no Fast Logon
+             Optimization, so startup scripts (the j613-jobs mailbox) finish before the
+             autologon instead of running in the background next to it. -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>3</Order>
+          <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon" /v SyncForegroundPolicy /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>

@@ -1,3 +1,4 @@
+import os
 import pathlib
 import re
 import subprocess
@@ -11,8 +12,13 @@ from tools.verify_apple_input_acpi_aml import AmlContractError, verify_aml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DSDT = ROOT / "mu/Platform/MacBookAirMid2020Pkg/AcpiTables/DSDT.asl"
 GENERATED = ROOT / "mu/Platform/MacBookAirMid2020Pkg/AcpiTables/J313AppleInput.asl.inc"
-TRIM = ROOT / "mu/MU_BASECORE/BaseTools/Source/Python/Trim/Trim.py"
-BASETOOLS_PYTHON = ROOT / "mu/MU_BASECORE/BaseTools/Source/Python"
+# mu/MU_BASECORE is a nested submodule of mu/ and is often not checked out outside a
+# full Mu build (`git -C mu submodule update --init MU_BASECORE`). MU_BASECORE_DIR may
+# point at any checkout of it instead; without either the Trim test is skipped rather
+# than failing on a missing file.
+MU_BASECORE = pathlib.Path(os.environ.get("MU_BASECORE_DIR") or ROOT / "mu/MU_BASECORE")
+TRIM = MU_BASECORE / "BaseTools/Source/Python/Trim/Trim.py"
+BASETOOLS_PYTHON = MU_BASECORE / "BaseTools/Source/Python"
 BUILD_STANDALONE = ROOT / "scripts/build-standalone.sh"
 
 
@@ -47,6 +53,8 @@ class AppleInputAcpiTests(unittest.TestCase):
         self.assertEqual(source.count(include), 1)
         self.assertEqual(source.count("Device (AINP)"), 0)
 
+    @unittest.skipUnless(TRIM.is_file(), "MU_BASECORE BaseTools not checked out "
+                         "(init mu/MU_BASECORE or set MU_BASECORE_DIR)")
     def test_edk2_asl_trim_inlines_the_generated_device_before_cpp(self):
         with tempfile.TemporaryDirectory() as tmp:
             flattened = pathlib.Path(tmp) / "DSDT.i"

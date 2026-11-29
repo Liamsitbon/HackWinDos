@@ -30,6 +30,7 @@
   <ItemGroup>
     <ClCompile Include="src\driver.c" />
     <ClCompile Include="src\device_avhd.c" />
+    <ClCompile Include="src\avhd_resources.c" />
     <ClCompile Include="src\transport_avhd.c" />
     <ClCompile Include="src\trackpad_pipeline.c" />
     <ClCompile Include="src\diagnostics.c" />
@@ -53,6 +54,7 @@
   <ItemGroup>
     <ClInclude Include="include\apple_input_device.h" />
     <ClInclude Include="include\apple_input_avhd.h" />
+    <ClInclude Include="include\apple_input_avhd_start.h" />
     <ClInclude Include="include\apple_input_ioctl.h" />
     <ClInclude Include="include\apple_precision_touchpad_descriptor.h" />
     <ClInclude Include="..\protocol\include\apple_mtp.h" />

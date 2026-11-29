@@ -20,11 +20,14 @@
  */
 #include "apple_input_device.h"
 #include "apple_input_avhd.h"
+#include "apple_input_avhd_start.h"
 #include "apple_mtp.h"
 
 #define AI_AVHD_MAX_REPORTS_PER_WORKER 64u
 #define AI_AVHD_POLL_STARTUP_MS 100u
 #define AI_AVHD_POLL_STEADY_MS 500u
+/* No interrupt resource (AI_AVHD_START_FLAG_NO_INTERRUPT): input by polling. */
+#define AI_AVHD_POLL_NO_IRQ_MS 8u
 #define AI_AVHD_REPORT_MAX 1024u
 
 static UCHAR g_AiAvhdReport[AI_AVHD_REPORT_MAX];
@@ -115,9 +118,12 @@ static BOOLEAN AiAvhdRefreshReadiness(PAI_DEVICE_CONTEXT Context)
         (AI_AVHD_STATUS_TRACKPAD | AI_AVHD_STATUS_DIMS))
         AiAvhdLoadTrackpad(Context);
 
-    if (Context->PublishKeyboard && Context->KeyboardVhfState != AiVhfRunning)
+    /* TransportOnly never publishes: nothing to wait for (else: 100 ms poll forever). */
+    if (!Context->TransportOnly && Context->PublishKeyboard &&
+        Context->KeyboardVhfState != AiVhfRunning)
         keyboard_done = FALSE;
-    if (Context->PublishTrackpad && !Context->TrackpadPublicationFailed &&
+    if (!Context->TransportOnly && Context->PublishTrackpad &&
+        !Context->TrackpadPublicationFailed &&
         Context->TrackpadInit.phase != AI_TRACKPAD_INIT_OFFLINE &&
         Context->TrackpadVhfState != AiVhfRunning)
         trackpad_done = FALSE;
@@ -131,10 +137,7 @@ static BOOLEAN AiAvhdRefreshReadiness(PAI_DEVICE_CONTEXT Context)
     }
     Context->Diagnostics.FragmentFailureCount =
         AiAvhdRead(Context, AI_AVHD_RX_DROPS);
-    return (Context->KeyboardVhfState == AiVhfRunning || !Context->PublishKeyboard) &&
-           (Context->TrackpadVhfState == AiVhfRunning || !Context->PublishTrackpad ||
-            Context->TrackpadPublicationFailed ||
-            Context->TrackpadInit.phase == AI_TRACKPAD_INIT_OFFLINE);
+    return keyboard_done && trackpad_done;
 }
 
 static VOID AiAvhdDispatchKeyboard(PAI_DEVICE_CONTEXT Context,
@@ -269,25 +272,34 @@ VOID AiTransportWorker(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
  * trackpad needs its firmware and dimensions first), and drains anything a
  * lost interrupt left behind.
  */
+static ULONG AiAvhdNextPollMs(PAI_DEVICE_CONTEXT Context, BOOLEAN Settled)
+{
+    if (Context->AvhdStartFlags & AI_AVHD_START_FLAG_NO_INTERRUPT)
+        return AI_AVHD_POLL_NO_IRQ_MS;
+    return Settled ? AI_AVHD_POLL_STEADY_MS : AI_AVHD_POLL_STARTUP_MS;
+}
+
 VOID AiTrackpadInitTimer(WDFTIMER Timer)
 {
     PAI_DEVICE_CONTEXT context = AiGetDeviceContext(
         (WDFDEVICE)WdfTimerGetParentObject(Timer));
-    BOOLEAN settled = FALSE;
-    BOOLEAN online;
+    BOOLEAN settled;
 
     WdfWaitLockAcquire(context->TransportLock, NULL);
-    online = AiAvhdOnline(context);
-    if (online) {
+    if (AiAvhdOnline(context)) {
         settled = AiAvhdRefreshReadiness(context);
         if (AiAvhdDrain(context, AI_AVHD_MAX_REPORTS_PER_WORKER))
             AiAvhdWrite(context, AI_AVHD_IRQ_ACK, 1u);
+        /*
+         * Re-arm under the lock: AiTransportStop clears HardwareStarted under
+         * the same lock before WdfTimerStop, so a stopping transport is never
+         * re-armed behind its back.
+         */
+        WdfTimerStart(context->TrackpadInitTimer, WDF_REL_TIMEOUT_IN_MS(
+            AiAvhdNextPollMs(context, settled)));
     }
     AiDiagnosticsPublish(context);
     WdfWaitLockRelease(context->TransportLock);
-    if (online && !context->Stopping)
-        WdfTimerStart(context->TrackpadInitTimer, WDF_REL_TIMEOUT_IN_MS(
-            settled ? AI_AVHD_POLL_STEADY_MS : AI_AVHD_POLL_STARTUP_MS));
 }
 
 NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
@@ -317,7 +329,7 @@ NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
     AiDiagnosticsPublish(Context);
     WdfWaitLockRelease(Context->TransportLock);
     WdfTimerStart(Context->TrackpadInitTimer,
-                  WDF_REL_TIMEOUT_IN_MS(AI_AVHD_POLL_STARTUP_MS));
+                  WDF_REL_TIMEOUT_IN_MS(AiAvhdNextPollMs(Context, FALSE)));
     return STATUS_SUCCESS;
 }
 
@@ -325,8 +337,11 @@ VOID AiTransportStop(PAI_DEVICE_CONTEXT Context)
 {
     if (!Context)
         return;
+    /* The ISR reads these without the lock; the timer re-arms under it. */
     Context->Stopping = TRUE;
     Context->HardwareStarted = FALSE;
+    WdfWaitLockAcquire(Context->TransportLock, NULL);
+    WdfWaitLockRelease(Context->TransportLock);
     WdfTimerStop(Context->TrackpadInitTimer, TRUE);
     WdfWaitLockAcquire(Context->TransportLock, NULL);
     Context->TrackpadInit.phase = AI_TRACKPAD_INIT_IDLE;

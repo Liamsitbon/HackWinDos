@@ -7,6 +7,7 @@
  */
 #include "apple_input_device.h"
 #include "apple_input_avhd.h"
+#include "apple_input_avhd_start.h"
 
 static BOOLEAN AiReadParameter(WDFDRIVER Driver, PCWSTR Name, BOOLEAN Default)
 {
@@ -101,44 +102,126 @@ NTSTATUS AppleInputCreateDevice(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     return AiDiagnosticsInitialize(device, context);
 }
 
+/*
+ * Start diagnostics without a debugger: every PrepareHardware writes what
+ * Windows assigned and how the start ended to the devnode's Device Parameters
+ * key (HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\APPL0613\<instance>\Device
+ * Parameters) and to Services\AppleMtpInput\Parameters. Best effort: a
+ * registry failure never changes the start result.
+ */
+static ULONG g_AiAvhdStartSequence;
+
+static VOID AiAvhdRegistryName(WCHAR *Buffer, PCWSTR Prefix, ULONG Index,
+                               PCWSTR Suffix, UNICODE_STRING *Name)
+{
+    ULONG at = 0;
+
+    while (*Prefix && at < 30u)
+        Buffer[at++] = *Prefix++;
+    if (Index != AI_AVHD_START_NONE && at < 30u)
+        Buffer[at++] = (WCHAR)(L'0' + (Index % 10u));
+    while (*Suffix && at < 30u)
+        Buffer[at++] = *Suffix++;
+    Buffer[at] = 0;
+    RtlInitUnicodeString(Name, Buffer);
+}
+
+static VOID AiAvhdRegistryULong(WDFKEY Key, PCWSTR Prefix, ULONG Index,
+                                PCWSTR Suffix, ULONG Value)
+{
+    WCHAR buffer[32];
+    UNICODE_STRING name;
+
+    AiAvhdRegistryName(buffer, Prefix, Index, Suffix, &name);
+    (VOID)WdfRegistryAssignULong(Key, &name, Value);
+}
+
+static VOID AiAvhdRegistryULongLong(WDFKEY Key, PCWSTR Prefix, ULONG Index,
+                                    PCWSTR Suffix, ULONGLONG Value)
+{
+    WCHAR buffer[32];
+    UNICODE_STRING name;
+
+    AiAvhdRegistryName(buffer, Prefix, Index, Suffix, &name);
+    (VOID)WdfRegistryAssignValue(Key, &name, REG_QWORD, (ULONG)sizeof(Value), &Value);
+}
+
+static ULONG AiAvhdSlotWord(const AI_AVHD_RESOURCE_SLOT *Slot)
+{
+    /* Type | ShareDisposition << 8 | Flags << 16 */
+    return (ULONG)Slot->Type | ((ULONG)Slot->ShareDisposition << 8) |
+           ((ULONG)Slot->Flags << 16);
+}
+
+static VOID AiAvhdWriteStartRecordToKey(WDFKEY Key,
+                                        const AI_AVHD_START_RECORD *Record)
+{
+    const ULONG none = AI_AVHD_START_NONE;
+
+    AiAvhdRegistryULong(Key, L"AvhdStartSequence", none, L"", g_AiAvhdStartSequence);
+    AiAvhdRegistryULong(Key, L"AvhdStartReason", none, L"", Record->Reason);
+    AiAvhdRegistryULong(Key, L"AvhdStartStatus", none, L"", (ULONG)Record->Status);
+    AiAvhdRegistryULong(Key, L"AvhdStartFlags", none, L"", Record->Flags);
+    AiAvhdRegistryULong(Key, L"AvhdRawCount", none, L"", Record->RawCount);
+    AiAvhdRegistryULong(Key, L"AvhdTranslatedCount", none, L"", Record->TranslatedCount);
+    AiAvhdRegistryULong(Key, L"AvhdMemoryCount", none, L"", Record->MemoryCount);
+    AiAvhdRegistryULong(Key, L"AvhdInterruptCount", none, L"", Record->InterruptCount);
+    AiAvhdRegistryULong(Key, L"AvhdMemoryIndex", none, L"", Record->MemoryIndex);
+    AiAvhdRegistryULong(Key, L"AvhdInterruptIndex", none, L"", Record->InterruptIndex);
+    AiAvhdRegistryULongLong(Key, L"AvhdMappedAddress", none, L"", Record->MappedAddress);
+    AiAvhdRegistryULong(Key, L"AvhdMagic", none, L"", Record->Magic);
+    AiAvhdRegistryULong(Key, L"AvhdVersion", none, L"", Record->Version);
+    /* D0EntryPostInterruptsEnabled overwrites this once the transport ran. */
+    AiAvhdRegistryULong(Key, L"AvhdTransportStatus", none, L"", AI_AVHD_START_NONE);
+    for (ULONG index = 0; index < AI_AVHD_START_SLOTS; index++) {
+        const AI_AVHD_RESOURCE_SLOT *raw = &Record->Raw[index];
+        const AI_AVHD_RESOURCE_SLOT *translated = &Record->Translated[index];
+
+        AiAvhdRegistryULong(Key, L"AvhdRaw", index, L"Type", AiAvhdSlotWord(raw));
+        AiAvhdRegistryULongLong(Key, L"AvhdRaw", index, L"Start", raw->Start);
+        AiAvhdRegistryULongLong(Key, L"AvhdRaw", index, L"Length", raw->Length);
+        AiAvhdRegistryULong(Key, L"AvhdTrans", index, L"Type", AiAvhdSlotWord(translated));
+        AiAvhdRegistryULongLong(Key, L"AvhdTrans", index, L"Start", translated->Start);
+        AiAvhdRegistryULongLong(Key, L"AvhdTrans", index, L"Length", translated->Length);
+    }
+}
+
+static VOID AiAvhdWriteStartRecord(WDFDEVICE Device,
+                                   const AI_AVHD_START_RECORD *Record)
+{
+    WDFKEY key;
+
+    if (NT_SUCCESS(WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE,
+                                            KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES,
+                                            &key))) {
+        AiAvhdWriteStartRecordToKey(key, Record);
+        WdfRegistryClose(key);
+    }
+    if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(
+            WdfGetDriver(), KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+        AiAvhdWriteStartRecordToKey(key, Record);
+        WdfRegistryClose(key);
+    }
+}
+
+/* Kept for the shared prototype (apple_input_device.h); the start path uses
+ * AiAvhdParseResources directly so it can record the result. */
 NTSTATUS AiDeviceParseResources(WDFCMRESLIST Raw, WDFCMRESLIST Translated,
                                 PAI_DEVICE_CONTEXT Context)
 {
-    ULONG memory = 0;
-    ULONG interrupts = 0;
-    ULONG raw_count = WdfCmResourceListGetCount(Raw);
-    ULONG translated_count = WdfCmResourceListGetCount(Translated);
+    AI_AVHD_START_RECORD record;
+    NTSTATUS status = AiAvhdParseResources(Raw, Translated, &record);
 
     RtlZeroMemory(Context->MemoryBase, sizeof(Context->MemoryBase));
     RtlZeroMemory(Context->MemoryLength, sizeof(Context->MemoryLength));
     Context->InterruptVector = 0;
     Context->ResourcesValidated = FALSE;
-    if (raw_count != translated_count)
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-
-    for (ULONG index = 0; index < translated_count; index++) {
-        PCM_PARTIAL_RESOURCE_DESCRIPTOR raw_resource =
-            WdfCmResourceListGetDescriptor(Raw, index);
-        PCM_PARTIAL_RESOURCE_DESCRIPTOR translated_resource =
-            WdfCmResourceListGetDescriptor(Translated, index);
-        if (raw_resource == NULL || translated_resource == NULL ||
-            raw_resource->Type != translated_resource->Type)
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
-        if (translated_resource->Type == CmResourceTypeMemory) {
-            if (memory++ != 0 ||
-                raw_resource->u.Memory.Start.QuadPart != AI_AVHD_IPA ||
-                translated_resource->u.Memory.Length < AI_AVHD_SIZE)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
-            Context->MemoryBase[0] = translated_resource->u.Memory.Start;
-            Context->MemoryLength[0] = AI_AVHD_SIZE;
-        } else if (translated_resource->Type == CmResourceTypeInterrupt) {
-            if (interrupts++ != 0)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
-            Context->InterruptVector = translated_resource->u.Interrupt.Vector;
-        }
-    }
-    if (memory != 1 || interrupts != 1)
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Context->AvhdStartFlags = record.Flags;
+    if (!NT_SUCCESS(status))
+        return status;
+    Context->MemoryBase[0].QuadPart = (LONGLONG)record.MappedAddress;
+    Context->MemoryLength[0] = record.MappedLength;
+    Context->InterruptVector = record.InterruptVector;
     Context->ResourcesValidated = TRUE;
     return STATUS_SUCCESS;
 }
@@ -147,23 +230,48 @@ NTSTATUS AppleInputEvtDevicePrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw,
                                              WDFCMRESLIST Translated)
 {
     PAI_DEVICE_CONTEXT context = AiGetDeviceContext(Device);
-    NTSTATUS status = AiDeviceParseResources(Raw, Translated, context);
+    AI_AVHD_START_RECORD record;
+    NTSTATUS status;
 
+    g_AiAvhdStartSequence++;
+    /* Fills the record (and the context) with what Windows assigned. */
+    status = AiAvhdParseResources(Raw, Translated, &record);
+    RtlZeroMemory(context->MemoryBase, sizeof(context->MemoryBase));
+    RtlZeroMemory(context->MemoryLength, sizeof(context->MemoryLength));
+    context->InterruptVector = record.InterruptVector;
+    context->AvhdStartFlags = record.Flags;
+    context->ResourcesValidated = FALSE;
     if (!NT_SUCCESS(status))
-        return status;
+        goto Done;
+
+    context->MemoryBase[0].QuadPart = (LONGLONG)record.MappedAddress;
+    context->MemoryLength[0] = record.MappedLength;
     context->AvhdRegisters = MmMapIoSpaceEx(context->MemoryBase[0],
         context->MemoryLength[0], PAGE_READWRITE | PAGE_NOCACHE);
     if (!context->AvhdRegisters) {
-        context->ResourcesValidated = FALSE;
-        return STATUS_INSUFFICIENT_RESOURCES;
+        record.Reason = AI_AVHD_START_MAP_FAILED;
+        status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
     }
     /* Without m1n1's hook the page is unbacked: refuse to start. */
-    if (AiAvhdRead(context, AI_AVHD_MAGIC) != AI_AVHD_MAGIC_VALUE ||
-        AiAvhdRead(context, AI_AVHD_VERSION) < 1u) {
-        AppleInputEvtDeviceReleaseHardware(Device, Translated);
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    record.Magic = AiAvhdRead(context, AI_AVHD_MAGIC);
+    record.Version = AiAvhdRead(context, AI_AVHD_VERSION);
+    if (record.Magic != AI_AVHD_MAGIC_VALUE) {
+        record.Reason = AI_AVHD_START_BAD_MAGIC;
+        status = STATUS_DEVICE_PROTOCOL_ERROR;
+    } else if (record.Version < 1u) {
+        record.Reason = AI_AVHD_START_BAD_VERSION;
+        status = STATUS_DEVICE_PROTOCOL_ERROR;
+    } else {
+        context->ResourcesValidated = TRUE;
     }
-    return STATUS_SUCCESS;
+    if (!NT_SUCCESS(status))
+        AppleInputEvtDeviceReleaseHardware(Device, Translated);
+
+Done:
+    record.Status = status;
+    AiAvhdWriteStartRecord(Device, &record);
+    return status;
 }
 
 NTSTATUS AppleInputEvtDeviceReleaseHardware(WDFDEVICE Device,
@@ -191,8 +299,24 @@ NTSTATUS AppleInputEvtDeviceD0Entry(WDFDEVICE Device,
 NTSTATUS AppleInputEvtDeviceD0EntryPostInterruptsEnabled(
     WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
 {
+    NTSTATUS status;
+    WDFKEY key;
+
     UNREFERENCED_PARAMETER(PreviousState);
-    return AiTransportStart(AiGetDeviceContext(Device));
+    status = AiTransportStart(AiGetDeviceContext(Device));
+    /*
+     * Reaching here means KMDF connected the interrupt (or had none to
+     * connect). A Code 10 with AvhdStartReason 0 and no AvhdTransportStatus
+     * therefore points at interrupt connection / D0 entry, not at the page.
+     */
+    if (NT_SUCCESS(WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE,
+                                            KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES,
+                                            &key))) {
+        AiAvhdRegistryULong(key, L"AvhdTransportStatus", AI_AVHD_START_NONE,
+                            L"", (ULONG)status);
+        WdfRegistryClose(key);
+    }
+    return status;
 }
 
 NTSTATUS AppleInputEvtDeviceD0ExitPreInterruptsDisabled(

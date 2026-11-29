@@ -30,7 +30,7 @@ say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 for L in /Volumes/WINSRC/j613-postcfg.log /Volumes/WINSRC/j613-install.log; do
     if [ -f "$L" ]; then
         say "previous WinPE run ($L):"
-        tr -d '\r' < "$L" | grep -E "STEP|WARNING|STOPPED|DONE|failed|refusing|missing|testsigning|Published Name|AppleMtp|successfully|chkdsk" | tail -25
+        tr -d '\r' < "$L" | grep -E "STEP|WARNING|STOPPED|DONE|failed|refusing|missing|testsigning|Published Name|AppleMtp|successfully|chkdsk" | tail -25 || true
         break
     fi
 done
@@ -93,7 +93,8 @@ MNT=$(diskutil info "$ESPDEV" | awk -F': *' '/Mount Point/{print $2}')
 for f in EFI/Microsoft/Boot/bootmgfw.efi EFI/BOOT/BOOTAA64.EFI; do
     [ -f "$MNT/$f" ] && sudo mv -f "$MNT/$f" "$MNT/$f.j613off" && say "hid $f"
 done
-ls "$MNT/EFI/Microsoft/Boot/" | grep -i bootmgfw; ls "$MNT/EFI/BOOT/"
+# listing only: under set -e a missing EFI/BOOT would stop here with the ESP still mounted
+ls "$MNT/EFI/Microsoft/Boot/" | grep -i bootmgfw || true; ls "$MNT/EFI/BOOT/" || true
 sudo diskutil unmount "$ESPDEV" >/dev/null
 [ "$REINSTALL" = 1 ] && say "reinstall: leave it alone ~20-25 min, it powers off by itself"
 say "ready: shut down, stick in, boot Windows 11 (watcher). WinPE writes the settings, turns off automatic repair, restores the boot files and powers off."

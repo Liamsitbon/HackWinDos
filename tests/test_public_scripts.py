@@ -251,7 +251,16 @@ class PublicScriptTests(unittest.TestCase):
         self.assertIn('--foreground) FOREGROUND=1', source)
         self.assertIn('exec "$PYTHON" -u "$ROOT/run_uefi.py"', source)
         self.assertIn('>hv.log 2>&1', source)
-        self.assertNotIn('| tee', source)
+        # run_uefi.py itself is never piped (a pipeline would make another process the
+        # foreground PID and route SIGINT/SIGTERM wrongly). The only tee is the one-shot
+        # chainload transcript that is parsed for the reconnected m1n1 commit
+        # (4cb0c06), which finishes before the runner starts.
+        self.assertEqual(source.count('| tee'), source.count('| tee chainload.log'))
+        self.assertEqual(source.count('| tee chainload.log'), 1)
+        foreground = source[source.index('if [ "$FOREGROUND" -eq 1 ]; then'):]
+        foreground = foreground[:foreground.index('\nelif ')]
+        code = "\n".join(l for l in foreground.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn('|', code)
 
     def test_assisted_launcher_requires_cpufreq_preflight(self):
         text = (ROOT / "run_uefi.py").read_text(encoding="utf-8")

@@ -24,16 +24,26 @@ notify() {
     say "$1" >/dev/null 2>&1 &
 }
 
-newest_build() { ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | head -n 1; }
+# Builds only: the Wi-Fi firmware pack (j613-wifi-fw-*.tar.gz, `j613 wififw`) also lands in
+# ~/Downloads and matches j613-*.tar.gz, but it is not a build.
+newest_build() { ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v '/j613-wifi-fw-' | head -n 1; }
+# A tarball that is still being written (j613 build, curl, a browser) changes size;
+# hashing and installing it half-written would install, then reinstall, the build.
+settled() { s1=$(wc -c < "$1" 2>/dev/null); sleep "${J613_TEST_SETTLE:-2}"; [ -n "$s1" ] && [ "$s1" = "$(wc -c < "$1" 2>/dev/null)" ]; }
+newest_run() { ls -td runs/2*/ 2>/dev/null | head -n 1 | tr -d '\n'; }
 
 FOLLOW=${J613_FOLLOW:-1}; FOLLOW_MAX=${J613_FOLLOW_MAX:-8}; FOLLOWED=0
 echo "J613 autorun: watching ~/Downloads/j613-*.tar.gz and runs/.go (Ctrl-C to stop)"
 while true; do
-    REASON=""
+    REASON=""; SUM=""
     B=$(newest_build)
-    if [ -n "$B" ]; then
+    if [ -n "$B" ] && settled "$B"; then
         SUM=$(shasum -a 256 "$B" | cut -c1-64)
-        [ "$SUM" != "$(cat runs/.installed-tarball 2>/dev/null)" ] && REASON="new build $(basename "$B")"
+        if [ "$SUM" = "$(cat runs/.rejected-tarball 2>/dev/null)" ]; then
+            :   # did not install (bad archive or SHA256SUMS); reported once below
+        elif [ "$SUM" != "$(cat runs/.installed-tarball 2>/dev/null)" ]; then
+            REASON="new build $(basename "$B")"
+        fi
     fi
     [ -z "$REASON" ] && [ -e runs/.go ] && REASON="run requested"
     if [ -n "$REASON" ]; then
@@ -42,9 +52,25 @@ while true; do
         if [ "$(ls /dev/cu.usbmodem* 2>/dev/null | grep -c usbmodem)" -lt 2 ]; then
             notify "Cold boot the MacBook Air into Windows 11 now"
         fi
+        BEFORE=$(newest_run)
         J613_NO_OPEN=1 scripts/j613-run.sh ${B:+"$B"}
-        ls -td runs/2*/ 2>/dev/null | head -n 1 | tr -d '\n' > runs/.last
+        if [ -n "$SUM" ] && [ "$SUM" != "$(cat runs/.installed-tarball 2>/dev/null)" ] &&
+           [ "$(shasum -a 256 "$B" 2>/dev/null | cut -c1-64)" = "$SUM" ]; then
+            # Not installed (unpack or checksum failure): do not retry it every 5 s.
+            echo "$SUM" > runs/.rejected-tarball
+            echo "=== $(basename "$B") did not install; delete it or download it again"
+            notify "J613 build did not install, see the watcher window"
+        fi
+        newest_run > runs/.last
         LASTRUN=$(cat runs/.last)
+        if [ "$LASTRUN" = "$BEFORE" ]; then
+            # j613-run.sh stopped before starting a run (no Air, no proxy, bad build):
+            # runs/.last is the previous run, whose PSCI RESET must not trigger a follow.
+            FOLLOWED=0
+            notify "J613 run did not start, see the watcher window"
+            sleep "${J613_TEST_TICK:-5}"
+            continue
+        fi
         # The watch window may end while the guest keeps running (idle/time limit):
         # keep waiting for the runner, then look at the live log for a guest reset.
         if [ "$FOLLOW" = 1 ] && pgrep -f run_uefi.py >/dev/null; then
@@ -53,7 +79,11 @@ while true; do
                 sleep 5
                 [ -e runs/.go ] && break
                 B2=$(newest_build)
-                [ -n "$B2" ] && [ "$(shasum -a 256 "$B2" | cut -c1-64)" != "$(cat runs/.installed-tarball 2>/dev/null)" ] && break
+                if [ -n "$B2" ]; then
+                    S2=$(shasum -a 256 "$B2" | cut -c1-64)
+                    [ "$S2" != "$(cat runs/.installed-tarball 2>/dev/null)" ] &&
+                        [ "$S2" != "$(cat runs/.rejected-tarball 2>/dev/null)" ] && break
+                fi
             done
             tail -n 3000 hv.log > "$LASTRUN/hv-tail.log" 2>/dev/null
         fi
@@ -69,5 +99,5 @@ while true; do
             notify "J613 run finished"
         fi
     fi
-    sleep 5
+    sleep "${J613_TEST_TICK:-5}"
 done

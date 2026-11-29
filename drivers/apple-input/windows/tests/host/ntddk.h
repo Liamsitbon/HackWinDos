@@ -10,12 +10,35 @@ typedef char CHAR; typedef const wchar_t *PCWSTR; typedef uint8_t KIRQL; typedef
 typedef union { struct { ULONG LowPart; LONG HighPart; }; LONGLONG QuadPart; } LARGE_INTEGER, PHYSICAL_ADDRESS;
 typedef struct { USHORT Length, MaximumLength; wchar_t *Buffer; } UNICODE_STRING,*PUNICODE_STRING;
 typedef struct _DRIVER_OBJECT *PDRIVER_OBJECT; typedef struct _DEVICE_OBJECT *PDEVICE_OBJECT;
-typedef struct { UCHAR Type; union { struct { PHYSICAL_ADDRESS Start; ULONG Length; } Memory; struct { ULONG Level, Vector; uintptr_t Affinity; } Interrupt; } u; } CM_PARTIAL_RESOURCE_DESCRIPTOR,*PCM_PARTIAL_RESOURCE_DESCRIPTOR;
+typedef wchar_t WCHAR; typedef uintptr_t KAFFINITY;
+/* Same member names (and, for the fields the drivers read, the same layout) as wdm.h. */
+typedef struct { UCHAR Type; UCHAR ShareDisposition; USHORT Flags; union {
+    struct { PHYSICAL_ADDRESS Start; ULONG Length; } Generic, Memory, Port;
+    struct { PHYSICAL_ADDRESS Start; ULONG Length40; } Memory40;
+    struct { PHYSICAL_ADDRESS Start; ULONG Length48; } Memory48;
+    struct { PHYSICAL_ADDRESS Start; ULONG Length64; } Memory64;
+    struct { USHORT Level; USHORT Group; ULONG Vector; KAFFINITY Affinity; } Interrupt;
+    struct { ULONG Data[3]; } DevicePrivate;
+} u; } CM_PARTIAL_RESOURCE_DESCRIPTOR,*PCM_PARTIAL_RESOURCE_DESCRIPTOR;
 
 #define TRUE 1
 #define FALSE 0
 #define CmResourceTypeMemory 3
 #define CmResourceTypeInterrupt 2
+#define CmResourceTypePort 1
+#define CmResourceTypeMemoryLarge 7
+#define CmResourceTypeDevicePrivate 129
+#define CmResourceTypeConnection 132
+#define CM_RESOURCE_INTERRUPT_LATCHED 0x0001
+#define CM_RESOURCE_INTERRUPT_MESSAGE 0x0002 /* wdm.h: LATCHED 0x01, MESSAGE 0x02 */
+#define CM_RESOURCE_MEMORY_LARGE_40 0x0200
+#define CM_RESOURCE_MEMORY_LARGE_48 0x0400
+#define CM_RESOURCE_MEMORY_LARGE_64 0x0800
+#define KEY_WRITE 0x20006
+#define REG_BINARY 3
+#define REG_DWORD 4
+#define REG_QWORD 11
+#define PLUGPLAY_REGKEY_DEVICE 1
 #define STATUS_SUCCESS 0
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
 #define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xC0000182)

@@ -35,6 +35,13 @@ else:
 OUT = ROOT / "runs"
 OUT.mkdir(exist_ok=True)
 STAMP = time.strftime("%Y%m%d-%H%M%S")
+if not OFFLINE:
+    # Save the ADT first: it is what offline work (`j613 wifisel`, --adt) needs, and the
+    # live pmgr register reads below can fail or stop the script before the end.
+    raw = u.get_adt()
+    (OUT / f"adt-{STAMP}.bin").write_bytes(raw)
+    (OUT / f"adt-{STAMP}.txt").write_text(str(dt))
+    print(f"saved runs/adt-{STAMP}.bin ({len(raw)} bytes) and runs/adt-{STAMP}.txt\n")
 WANT = ("apcie", "pcie", "wlan", "wifi", "bluetooth", "dart-apcie")
 
 
@@ -122,7 +129,4 @@ for i, dev in enumerate(pmgr.devices):
     for x in us:
         print(f"      user {x}")
 
-raw = u.get_adt()
-(OUT / f"adt-{STAMP}.bin").write_bytes(raw)
-(OUT / f"adt-{STAMP}.txt").write_text(str(dt))
-print(f"\nsaved runs/adt-{STAMP}.bin ({len(raw)} bytes) and runs/adt-{STAMP}.txt")
+print(f"\n(ADT saved at the start: runs/adt-{STAMP}.bin and .txt)")

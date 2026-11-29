@@ -416,7 +416,13 @@ if no_mtp:
     # _STA to 0), so Windows does not load AppleMtpInput at all: the way out if that
     # driver ever crashes Windows at boot. Older Mu builds ignore the property.
     hv.adt["chosen"].wom_avhd_off = b"\x01\x00\x00\x00"
-    print("J613 keyboard/trackpad device hidden from Windows (wom-avhd-off)")
+    # hv.start() uploads the ADT into a window of align(devtree_size) bytes, with no check
+    # of its own; a larger ADT would run into the TrustCache/firmware placed after it.
+    if len(hv.adt.build()) > align(u.ba.devtree_size):
+        del hv.adt["chosen"].wom_avhd_off
+        print("WARNING: keyboard/trackpad device NOT hidden (no room left in the guest ADT)")
+    else:
+        print("J613 keyboard/trackpad device hidden from Windows (wom-avhd-off)")
 elif mtp_fw and pathlib.Path(mtp_fw).is_file():
     blob = pathlib.Path(mtp_fw).read_bytes()
     fw_addr = p.malloc(len(blob))
@@ -453,8 +459,8 @@ if (os.environ.get("J613_BATTERY") == "1" or
 _kbl = pathlib.Path(__file__).resolve().parent / "firmware" / "kbdlight"
 if os.environ.get("J613_KBDLIGHT") or _kbl.exists():
     try:
-        _lvl = int(os.environ.get("J613_KBDLIGHT") or (_kbl.read_text().strip() or "3"))
-        if p.hv_kbd_backlight(max(0, min(8, _lvl))):
+        _lvl = max(0, min(8, int(os.environ.get("J613_KBDLIGHT") or (_kbl.read_text().strip() or "3"))))
+        if p.hv_kbd_backlight(_lvl):
             print(f"Keyboard backlight ON, level {_lvl}/8 (Fn+F5 darker, Fn+F6 brighter)")
         else:
             print("WARNING: m1n1 could not set up the keyboard backlight (see hv.log 'kbdlight:')")
@@ -538,8 +544,11 @@ if _wifi_mode in ("probe", "boot"):
                     _ssid = _net[0].decode("utf-8", "replace")
                     _netaddr = _stage(wifi_net.pack_wlan_net(*_net))[0]
                     print(f"Wi-Fi: joining \"{_ssid}\" (up to ~40 s)...")
-                    ok = _wifi_call(2, _netaddr, 120)
-                    iface.writemem(_netaddr, bytes(140))  # no key material left behind
+                    try:
+                        ok = _wifi_call(2, _netaddr, 120)
+                    finally:
+                        # no key material left behind, also when the join call times out
+                        iface.writemem(_netaddr, bytes(140))
                     print(f"Wi-Fi join \"{_ssid}\": {'CONNECTED' if ok else 'FAILED'} "
                           f"(hv.log 'wlan:' lines; `j613 input`)")
                 elif ok:
@@ -552,18 +561,34 @@ if _wifi_mode in ("probe", "boot"):
 # at boot and counts from there; before, Windows got 2019-01 on every boot. Local time:
 # Windows keeps the RTC in local time (oobe-unattend.xml: W. Europe Standard Time).
 # Older Mu builds ignore the property.
+# `j613 clock off|on|YYYY-MM-DD[THH:MM]` (firmware/clock, tools/j613/guest_clock.py): one
+# run on the old clock gets Windows past "password has expired" (the install's password
+# was set while the guest clock read 2024-04).
 try:
     import struct as _struct, time as _time
     from m1n1.sysreg import CNTPCT_EL0 as _CNTPCT_EL0
+    from tools.j613 import guest_clock as _gclock
+    _clk_file = pathlib.Path(__file__).resolve().parent / "firmware" / "clock"
+    try:
+        _clk = _gclock.parse_setting(os.environ.get("J613_CLOCK") or
+                                     (_clk_file.read_text() if _clk_file.exists() else ""))
+    except ValueError as e:
+        print(f"WARNING: {e}; using the real time")
+        _clk = "on"
     _now = _time.time()
     _cnt = u.mrs(_CNTPCT_EL0)
-    _wall = int(_now) + _time.localtime(_now).tm_gmtoff
-    hv.adt["chosen"].wom_wall_clock = _struct.pack("<QQ", _wall, _cnt)
-    if len(hv.adt.build()) > align(u.ba.devtree_size):
-        del hv.adt["chosen"].wom_wall_clock
-        print("WARNING: guest clock not set (no room left in the guest ADT)")
+    _wall = _gclock.wall_seconds(_clk, _now, _time.localtime(_now).tm_gmtoff)
+    if _wall is None:
+        print(f"Guest clock: {_gclock.describe('off')}")
     else:
-        print(f"Guest clock: {_time.strftime('%Y-%m-%d %H:%M:%S %Z', _time.localtime(_now))}")
+        hv.adt["chosen"].wom_wall_clock = _struct.pack("<QQ", _wall, _cnt)
+        if len(hv.adt.build()) > align(u.ba.devtree_size):
+            del hv.adt["chosen"].wom_wall_clock
+            print("WARNING: guest clock not set (no room left in the guest ADT)")
+        elif _clk == "on":
+            print(f"Guest clock: {_time.strftime('%Y-%m-%d %H:%M:%S %Z', _time.localtime(_now))}")
+        else:
+            print(f"Guest clock: {_gclock.describe(_clk)} (`j613 clock on` for the real time)")
 except Exception as e:
     print(f"WARNING: guest clock not set ({e})")
 

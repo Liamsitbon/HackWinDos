@@ -23,6 +23,22 @@ class PrepContract(unittest.TestCase):
         # every raw.githubusercontent download goes through the one pin
         self.assertNotRegex(self.text, r"windows-on-m1/[0-9a-f]{7,40}/tools")
 
+    def test_pin_serves_the_current_files(self):
+        # The prep downloads from PIN, not from the branch: a fix to one of these files
+        # reaches the Air only once PIN names a commit that contains it.
+        import subprocess
+        pin = re.findall(r"^PIN=(\S+)$", self.text, re.M)[0]
+        if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", pin + "^{commit}"],
+                          capture_output=True).returncode:
+            self.skipTest("pinned commit not in this clone")
+        files = ["j613-install.cmd", "j613-jobs.cmd", "oobe-unattend.xml"]
+        files += re.findall(r"lib/(j613-[a-z-]+\.cmd)", self.text)
+        files += re.findall(r"\s(j613-input-diag\.cmd);", self.text)
+        stale = [f for f in files if subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{pin}:tools/j613/autoinstall/{f}"],
+            capture_output=True).stdout != (AUTO / f).read_bytes()]
+        self.assertEqual(stale, [], f"bump PIN in {PREP.name} to a commit with these files")
+
     def test_stages_answer_file_with_the_scripts(self):
         self.assertIn("for f in j613-install.cmd j613-jobs.cmd oobe-unattend.xml", self.text)
         self.assertIn("<LocalAccount ", self.text)
@@ -62,6 +78,19 @@ class InstallScriptContract(unittest.TestCase):
 
     def test_answer_file_copy_is_verified(self):
         self.assertIn("if not exist %TGT%\\Windows\\Panther\\unattend.xml", self.text)
+
+    def test_postcfg_leaves_the_driver_package_for_the_first_boot_job(self):
+        # j613-postcfg-prep.sh stages j613-input-diag.cmd, which installs
+        # <WINSRC>\j613-drivers\AppleMtpInput.inf with pnputil at the first boot (DISM only
+        # stages it, EXP-053); moving the folder away left that job with nothing to install.
+        diag = (AUTO / "j613-input-diag.cmd").read_text(encoding="ascii")
+        self.assertIn("%W%\\j613-drivers\\AppleMtpInput.inf", diag)
+        self.assertNotRegex(self.text, r"(?im)^\s*move\s+%STICK%\\j613-drivers\s")
+        self.assertNotRegex(self.text, r"(?im)^\s*(rmdir|rd|del)\b[^\r\n]*%STICK%\\j613-drivers(\\|\s|$)")
+
+    def test_stays_crlf(self):
+        raw = (AUTO / "j613-install.cmd").read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
 
     def test_never_cleans_or_deletes_partitions(self):
         lower = self.text.lower()

@@ -47,6 +47,23 @@ class AppleInputJ613Tests(unittest.TestCase):
              "-I", str(PROTOCOL / "include")])
         self.assertIn("all tests passed", out)
 
+    def test_avhd_start_path(self):
+        # device_avhd.c + avhd_resources.c against fake CM resource lists: the
+        # shapes the first driver refused with 0xC0000182 before reading MAGIC,
+        # the shapes that must still fail, and the registry start record.
+        sources = [WINDOWS / "src" / name for name in ("device_avhd.c", "avhd_resources.c")]
+        out = build_and_run(
+            WINDOWS / "tests" / "avhd_start_test.c", "avhd_start_test", sources,
+            ["-DAI_KERNEL_MODE", "-include", str(WINDOWS / "tests" / "host" / "ntddk.h"),
+             "-I", str(WINDOWS / "tests" / "host"), "-I", str(WINDOWS / "include"),
+             "-I", str(PROTOCOL / "include")])
+        self.assertIn("all tests passed", out)
+
+    def test_mtp_project_builds_the_start_path(self):
+        project = (WINDOWS / "AppleMtpInput.vcxproj").read_text()
+        self.assertIn('<ClCompile Include="src\\avhd_resources.c" />', project)
+        self.assertIn('<ClInclude Include="include\\apple_input_avhd_start.h" />', project)
+
 
 if __name__ == "__main__":
     unittest.main()

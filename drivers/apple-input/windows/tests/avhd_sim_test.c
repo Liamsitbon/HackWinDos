@@ -12,6 +12,7 @@
 
 #include "apple_input_device.h"
 #include "apple_input_avhd.h"
+#include "apple_input_avhd_start.h"
 #include "apple_mtp.h"
 #include "../../protocol/tests/fixtures/j313_trackpad_sanitized.h"
 
@@ -90,6 +91,7 @@ void WRITE_REGISTER_ULONG(volatile ULONG *addr, ULONG value)
 
 static AI_DEVICE_CONTEXT g_ctx;
 static BOOLEAN g_timer_armed, g_work_queued;
+static LONGLONG g_timer_due;
 static struct { int created; UCHAR desc[512]; USHORT desc_len; UCHAR last[1024]; ULONG last_len; int submits; } g_vhf[2];
 
 AI_DEVICE_CONTEXT *AiGetDeviceContext(WDFOBJECT o) { (void)o; return &g_ctx; }
@@ -109,7 +111,7 @@ void KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *i) { (void)l; *i = 0; }
 void KeReleaseSpinLock(KSPIN_LOCK *l, KIRQL i) { (void)l; (void)i; }
 void WdfWaitLockAcquire(WDFWAITLOCK l, void *t) { (void)l; (void)t; }
 void WdfWaitLockRelease(WDFWAITLOCK l) { (void)l; }
-BOOLEAN WdfTimerStart(WDFTIMER t, LONGLONG d) { (void)t; (void)d; g_timer_armed = TRUE; return TRUE; }
+BOOLEAN WdfTimerStart(WDFTIMER t, LONGLONG d) { (void)t; g_timer_due = d; g_timer_armed = TRUE; return TRUE; }
 BOOLEAN WdfTimerStop(WDFTIMER t, BOOLEAN w) { (void)t; (void)w; g_timer_armed = FALSE; return TRUE; }
 WDFOBJECT WdfTimerGetParentObject(WDFTIMER t) { (void)t; return NULL; }
 WDFDEVICE WdfInterruptGetDevice(WDFINTERRUPT i) { (void)i; return NULL; }
@@ -278,6 +280,33 @@ int main(void)
     AiTransportStop(&g_ctx);
     assert(!g_timer_armed);
     assert(g_ctx.KeyboardVhfState == AiVhfAbsent && g_ctx.TrackpadVhfState == AiVhfAbsent);
+
+    /* 9. No interrupt resource (AI_AVHD_START_FLAG_NO_INTERRUPT): fast polling drains input. */
+    g_ctx.AvhdStartFlags = AI_AVHD_START_FLAG_NO_INTERRUPT;
+    assert(AiTransportStart(&g_ctx) == STATUS_SUCCESS);
+    assert(g_timer_due == WDF_REL_TIMEOUT_IN_MS(8));
+    tick();
+    tick();
+    assert(g_ctx.KeyboardVhfState == AiVhfRunning && g_timer_due == WDF_REL_TIMEOUT_IN_MS(8));
+    {
+        int before = g_vhf[0].submits;
+        static const UCHAR key_b[9] = {0x01, 0x00, 0x00, 0x05};
+        model_push(AI_AVHD_IFACE_KEYBOARD, key_b, sizeof(key_b));
+        tick();                         /* no ISR at all */
+        assert(m.count == 0 && g_vhf[0].submits == before + 1);
+    }
+    AiTransportStop(&g_ctx);
+    assert(!g_timer_armed);
+    g_ctx.AvhdStartFlags = 0;
+
+    /* 10. TransportOnly publishes nothing and settles to the steady poll. */
+    g_ctx.TransportOnly = TRUE;
+    assert(AiTransportStart(&g_ctx) == STATUS_SUCCESS);
+    tick();
+    assert(g_timer_due == WDF_REL_TIMEOUT_IN_MS(500));
+    assert(g_ctx.KeyboardVhfState == AiVhfAbsent);
+    AiTransportStop(&g_ctx);
+    g_ctx.TransportOnly = FALSE;
 
     printf("avhd_sim: all tests passed (kbd submits %d, ptp submits %d, irq acks %lu)\n",
            g_vhf[0].submits, g_vhf[1].submits, (unsigned long)m.irq_acks);

@@ -19,12 +19,14 @@ OUT="$HOME/Desktop/j613-wifi-fw-$(date +%Y%m%d-%H%M%S).tar.gz"
         grep -E '"(module-instance|ModuleInfo|Chip|chip|Firmware|firmware|OTP|antenna|vendor-id|device-id|revision-id|subsystem)' | head -60 || true
     ioreg -l -w0 -r -c AppleBCMWLANCore 2>/dev/null |
         grep -E '"(FirmwareVersion|Firmware|ModuleInfo|Chip|RomVersion|CountryCode|OTP)' | head -40 || true
-    echo "== firmware folders"; ls -la "$SRC" | head -80
+    echo "== firmware folders"; ls -la "$SRC" | head -80 || true
 } > "$WORK/j613-wifi-info.txt" 2>&1
 ( cd "$SRC" && ls -d C-4388* >/dev/null 2>&1 ) || echo "note: no C-4388* folder, packing every C-43* folder" >> "$WORK/j613-wifi-info.txt"
 cd "$SRC"
-DIRS=$(ls -d C-4388* 2>/dev/null || ls -d C-43*)
-tar -czf "$OUT" -C "$SRC" $DIRS -C "$WORK" j613-wifi-info.txt
+DIRS=$(ls -d C-4388* 2>/dev/null || ls -d C-43* 2>/dev/null) || { echo "STOP: no C-43* firmware folders in $SRC"; exit 1; }
+# COPYFILE_DISABLE: no AppleDouble "._*" members for extended attributes; they are not
+# firmware and would show up as stray files wherever the pack is unpacked.
+COPYFILE_DISABLE=1 tar -czf "$OUT" -C "$SRC" $DIRS -C "$WORK" j613-wifi-info.txt
 rm -rf "$WORK"
 echo "packed $(du -h "$OUT" | cut -f1) -> $OUT"
 echo "now: copy it to the Hackintosh's ~/Downloads and run 'j613 wififw' there"

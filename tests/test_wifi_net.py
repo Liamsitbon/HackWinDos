@@ -1,5 +1,6 @@
 """J613 Wi-Fi host side: WPA2 PMK, the network file, and the structs m1n1 takes
 (tools/j613/wifi_net.py against m1n1_windows/src/brcm.h and wlan.h)."""
+import os
 import re
 import stat
 import struct
@@ -93,3 +94,35 @@ def test_show_never_prints_the_password(tmp_path, capsys):
     wifi_net.main(["--file", str(f), "show"])
     out = capsys.readouterr().out
     assert "Home" in out and "s3cret" not in out
+
+
+def test_save_tightens_an_existing_wider_file(tmp_path):
+    f = tmp_path / "wifi-net"
+    f.write_text("{}")
+    os.chmod(f, 0o644)
+    wifi_net.save(str(f), "Home", "s3cret-passphrase")
+    assert f.stat().st_mode & 0o777 == 0o600
+
+
+def test_hand_edited_file_is_no_network(tmp_path):
+    f = tmp_path / "wifi-net"
+    f.write_text('{"ssid": 5, "password": "s3cret-passphrase"}')
+    assert wifi_net.load(str(f)) is None
+
+
+def test_password_from_the_environment_is_not_echoed(tmp_path, capsys, monkeypatch):
+    f = tmp_path / "wifi-net"
+    monkeypatch.setenv("J613_WIFI_PASSWORD_SET", "1")
+    monkeypatch.setenv("J613_WIFI_PASSWORD", "s3cret-passphrase")
+    assert wifi_net.main(["--file", str(f), "set", "Home"]) == 0
+    assert "s3cret" not in capsys.readouterr().out
+    assert wifi_net.load(str(f)) == (b"Home", "s3cret-passphrase")
+
+
+def test_run_uefi_wipes_the_join_struct_even_when_the_join_fails():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "run_uefi.py")).read()
+    join = src[src.index("_wifi_call(2, _netaddr"):]
+    head = src[:src.index("ok = _wifi_call(2, _netaddr")]
+    assert head.rstrip().endswith("try:")
+    assert join.index("finally:") < join.index("iface.writemem(_netaddr, bytes(140))")
+    assert wifi_net.struct.calcsize(wifi_net.WLAN_NET_FMT) == 140

@@ -37,22 +37,27 @@ PY="$ROOT/proxyenv/bin/python"
 
 # --- 1. build -----------------------------------------------------------------
 if [ -z "$TARBALL" ]; then
-    TARBALL=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | head -n 1)
+    # builds only, not the Wi-Fi firmware pack (j613-wifi-fw-*.tar.gz) that also lands there
+    TARBALL=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v '/j613-wifi-fw-' | head -n 1)
 fi
 if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
-    SUM=$(shasum -a 256 "$TARBALL" | cut -c1-64)
+    # Hash and unpack one private copy: the file in ~/Downloads may still be growing
+    # (j613 build, a download), and the hash must describe exactly what gets installed.
+    TMP=$(mktemp -d)
+    cp "$TARBALL" "$TMP/build.tar.gz" || { warn "cannot read $TARBALL"; rm -rf "$TMP"; exit 1; }
+    SUM=$(shasum -a 256 "$TMP/build.tar.gz" | cut -c1-64)
     if [ "$(cat runs/.installed-tarball 2>/dev/null)" != "$SUM" ]; then
         say "installing $(basename "$TARBALL")"
-        TMP=$(mktemp -d)
-        tar -xzf "$TARBALL" -C "$TMP" || { warn "cannot unpack $TARBALL"; exit 1; }
-        (cd "$TMP/debug-uart" && shasum -a 256 -c SHA256SUMS >/dev/null) ||
-            { warn "checksum mismatch in $TARBALL"; exit 1; }
+        tar -xzf "$TMP/build.tar.gz" -C "$TMP" || { warn "cannot unpack $TARBALL"; rm -rf "$TMP"; exit 1; }
+        [ -f "$TMP/debug-uart/SHA256SUMS" ] && (cd "$TMP/debug-uart" && shasum -a 256 -c SHA256SUMS >/dev/null) ||
+            { warn "checksum mismatch in $TARBALL (or not a j613 build: no debug-uart/SHA256SUMS)"; rm -rf "$TMP"; exit 1; }
         mkdir -p dist/j613 runs
-        rm -rf dist/j613/debug-uart && mv "$TMP/debug-uart" dist/j613/ && rmdir "$TMP"
+        rm -rf dist/j613/debug-uart && mv "$TMP/debug-uart" dist/j613/
         echo "$SUM" > runs/.installed-tarball
     else
         say "build $(basename "$TARBALL") already installed"
     fi
+    rm -rf "$TMP"
 fi
 [ -f dist/j613/debug-uart/m1n1.macho ] || { warn "no build in dist/j613/debug-uart"; exit 1; }
 git pull -q --ff-only 2>/dev/null && git submodule update -q 2>/dev/null || warn "git pull skipped"
@@ -114,7 +119,7 @@ STATUS="time limit reached (still running)"
 LAST=0; STILL=0; T=0
 while [ $T -lt $((MINUTES * 60)) ]; do
     sleep "${J613_TEST_TICK:-10}"; T=$((T + 10))
-    if grep -q "came back as m1n1\|chainload failed" "$RUN/console.log" 2>/dev/null; then
+    if grep -q -E "came back as m1n1|chainload failed" "$RUN/console.log" 2>/dev/null; then
         STATUS="chainload failed: the new m1n1 reset the Air (photo of the Air screen helps)"; break
     fi
     if ! kill -0 $RUNNER 2>/dev/null; then STATUS="runner exited (Air crashed, rebooted or disconnected)"; break; fi

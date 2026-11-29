@@ -120,3 +120,17 @@ def test_mac_script_pins_existing_files():
                   "83bc606c5b6de3d832c00c1ecdaa58d856c1c04346a28a58c2dbbe1c7fbf7666"):
         assert token in text and token in prep
     subprocess.run(["bash", "-n", str(DIAG_SH)], check=True)
+
+
+def test_mac_script_pin_serves_the_current_job_files():
+    # j613-windows-diag.sh downloads from PIN: a fix to a job file reaches WINSRC only once
+    # PIN names a commit that contains it.
+    text = DIAG_SH.read_text()
+    pin = re.findall(r"^PIN=(\S+)$", text, re.M)[0]
+    if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", pin + "^{commit}"],
+                      capture_output=True).returncode:
+        return  # shallow clone without the pinned commit
+    stale = [f for f in re.findall(r"fetch (j613-[a-z-]+\.cmd)", text) if subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"{pin}:tools/j613/autoinstall/{f}"],
+        capture_output=True).stdout != (AUTO / f).read_bytes()]
+    assert stale == [], f"bump PIN in {DIAG_SH.name} to a commit with {stale}"

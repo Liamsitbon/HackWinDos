@@ -217,8 +217,12 @@ bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} testsigning on >> %LO
 if errorlevel 1 echo WARNING bcdedit testsigning failed >> %LOG%
 bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /enum {default} >> %LOG% 2>&1
 dism /image:%TGT%\ /get-drivers >> %LOG% 2>&1
+rem keep j613-drivers: the first-boot mailbox job j613-input-diag.cmd (staged by the
+rem prep) installs it from there with pnputil, because DISM only stages it (EXP-053);
+rem a move left that job with "AppleMtpInput.inf missing". The prep re-stages it.
 if exist %STICK%\j613-drivers-done rmdir /s /q %STICK%\j613-drivers-done
-move %STICK%\j613-drivers %STICK%\j613-drivers-done >> %LOG% 2>&1
+mkdir %STICK%\j613-drivers-done
+copy /y %STICK%\j613-drivers\*.* %STICK%\j613-drivers-done\ >> %LOG% 2>&1
 :nodrivers
 call :restoreboot
 echo J613 postcfg DONE >> %LOG%

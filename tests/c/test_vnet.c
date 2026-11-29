@@ -436,6 +436,18 @@ int main(void)
     CHECK(tx_count == 2 && used_pending(t) == 1);
     used_pop(t, &id, &len);
     guest_isr_and_eoi();
+    /* a descriptor length that wraps the u32 running total (12 + 0xfffffff8 == 4) must be
+       dropped, not copied into the 2060-byte frame buffer (the copy would run on through
+       the rest of guest RAM and over m1n1's own data) */
+    set_desc(t, 3, txhdr, 12, 1, 7);
+    set_desc(t, 7, ram + ARENA - 0x10000, 0xfffffff8u, 0, 0);
+    offer(t, 3);
+    mmio_w(cap_notify + notify_mult * t->notify, 1, 1);
+    CHECK(tx_count == 2 && used_pending(t) == 1);
+    CHECK(!(mmio_r(cap_common + STAT, 0) & 0x40));
+    used_pop(t, &id, &len);
+    CHECK(id == 3 && len == 0);
+    guest_isr_and_eoi();
     /* notify from another vCPU: the boot CPU gets an IPI, injection waits for it */
     cur_cpu = 3;
     inj = injected;

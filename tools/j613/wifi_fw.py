@@ -136,6 +136,8 @@ class Collection:
                     dirnames.remove(skip)
             sub = os.path.relpath(dirpath, root)
             for name in sorted(filenames):
+                if name.startswith("."):  # AppleDouble "._*" (xattrs), .DS_Store: not firmware
+                    continue
                 props = file_dims(sub, name)
                 if props is None:
                     continue

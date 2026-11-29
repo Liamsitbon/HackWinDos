@@ -25,6 +25,24 @@ def test_vnet_device_model(tmp_path):
     assert "all tests passed" in out.stdout
 
 
+
+@pytest.mark.skipif(shutil.which("cc") is None, reason="no C compiler")
+def test_vnet_device_model_under_sanitizers(tmp_path):
+    """Same test under ASan/UBSan: a guest-controlled length that overruns one of hv_vnet.c's
+    static buffers fails here even when the plain build happens not to crash."""
+    exe = tmp_path / "test_vnet_asan"
+    build = subprocess.run(
+        ["cc", "-std=c11", "-g", "-DVNET_HOST_TEST", "-fsanitize=address,undefined",
+         "-fno-sanitize-recover=all",
+         "-I", str(ROOT / "tests/c"), "-I", str(SRC),
+         str(ROOT / "tests/c/test_vnet.c"), str(SRC / "hv_vnet.c"), "-o", str(exe)],
+        capture_output=True, text=True)
+    if build.returncode:
+        pytest.skip("compiler has no ASan/UBSan: " + build.stderr[-200:])
+    out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert "all tests passed" in out.stdout
+
 def test_vnet_interrupt_routing_matches_the_dsdt():
     """hv_vnet.c injects HV_IRQ_SYNTHETIC_VNET_VINTID for 00:01.0 INTA; the DSDT _PRT must
     route device 1 INTA to the same GSIV, and it must not collide with the other synthetic

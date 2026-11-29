@@ -69,17 +69,19 @@ def load(path):
         ssid = d["ssid"].encode("utf-8")
         check(ssid, d["password"])
         return ssid, d["password"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # missing, unreadable or hand-edited into something that is not a network
 
 
 def save(path, ssid, passphrase):
     check(ssid.encode("utf-8"), passphrase)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT's mode only applies to a new file: tighten an existing one (an older,
+    # wider-mode wifi-net) before the password is written into it
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"ssid": ssid, "password": passphrase}, f)
-    os.chmod(path, 0o600)
 
 
 def main(argv):
@@ -95,7 +97,11 @@ def main(argv):
     sub.add_parser("forget", help="delete the stored network")
     a = ap.parse_args(argv)
     if a.cmd == "set":
-        pw = a.password if a.password is not None else getpass.getpass(f"password for {a.ssid}: ")
+        pw = a.password
+        if pw is None and os.environ.get("J613_WIFI_PASSWORD_SET") == "1":
+            pw = os.environ.get("J613_WIFI_PASSWORD", "")  # scripts/j613: kept out of argv
+        if pw is None:
+            pw = getpass.getpass(f"password for {a.ssid}: ")
         try:
             save(a.file, a.ssid, pw)
         except ValueError as e:
