@@ -8140,3 +8140,27 @@ Superseded by EXP-20261107-024 before a hardware run (build 15 was never booted)
   or address mismatch (the line says which); driver up but rx/tx 0 = interrupt path
   (watch "interrupts" in the vnet line, GSIV 67 in Device Manager); Windows hang or
   bugcheck right after the driver starts = `j613 wifi off`, report the stop code.
+
+### EXP-20261129-061 — build 53: keyboard/trackpad driver starts (AVHD page fix), passwords never expire (planned)
+
+- Recorded 2026-11-29 15:05 UTC. Build 53 = `j613-avhd-53.tar.gz` (SHA-256
+  920ffd7b48784ef3850f9671311ceca3e820e43cb79f19c2652a47ce6ef4769b): m1n1 d371f7c,
+  Mu 0807b44, root c85cacc; MANIFEST debug / virtual / uart, source_dirty false;
+  m1n1.macho 2ce7e26c..., J613_EFI.fd 9a113a3d..., boot.bin 7be426b3....
+  Built in the Docker image (Dockerfile.build) with CHG-20261129-052..056.
+- Hypothesis: AppleMtpInput's Code 10 (0xC0000182) came from hv_start() mapping the
+  EL2 ADT over the AVHD page at 0x5300000000 after the hook was installed (the guest
+  read ADT bytes; hv.log never showed "avhd guest read MAGIC"). With the window skipped
+  on T8122, Windows reads the AVHD registers and the driver starts.
+- Second goal: get past "password has expired" without a keyboard: one boot with
+  `j613 clock off` (old 2024 clock: the password is young again) runs the staged
+  j613-nopwexpire.cmd (passwords never expire + SyncForegroundPolicy); the next boot
+  with `j613 clock on` must sign in by itself on the real clock.
+- Run: docs/J613-TONIGHT.md §0-2 (build 53 section).
+- Expected: hv.log "HV: EL2 ADT not mapped into the guest at 0x5300000000: it would
+  cover the AVHD page", "dchid: avhd guest read MAGIC"; `j613 input` keyboard and
+  Windows driver lines [ok]; nopwexpire.txt shows "password never expires" and
+  SyncForegroundPolicy set; diag-input.txt start record AvhdStartReason 0.
+- Failure modes: still Code 10 with AvhdStartReason 6 and ADT bytes in AvhdMagic = the
+  page is still covered (paste hv.log lines with "HV:" and "dchid"); sign-in screen on
+  the real clock = the job did not run (nopwexpire.txt missing: mailbox not reached).
