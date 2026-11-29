@@ -12,6 +12,10 @@ CONFIG = ROOT / "config/j313-guest-layout.json"
 C_HEADER = ROOT / "m1n1_windows/src/hv_autonomous_layout.generated.h"
 DSC_INCLUDE = ROOT / "mu/Platform/MacBookAirMid2020Pkg/J313GuestLayout.dsc.inc"
 FDF = ROOT / "mu/Platform/MacBookAirMid2020Pkg/MacBookAirMid2020.fdf"
+J613_CONFIG = ROOT / "config/j613-guest-layout.json"
+J613_C_HEADER = ROOT / "m1n1_windows/src/hv_autonomous_layout_j613.generated.h"
+J613_DSC = ROOT / "mu/Platform/MacBookAirM3J613Pkg/J613GuestLayout.dsc.inc"
+J613_FDF = ROOT / "mu/Platform/MacBookAirM3J613Pkg/MacBookAirM3J613.fdf"
 
 
 class GuestLayoutGenerationTests(unittest.TestCase):
@@ -158,6 +162,41 @@ class GuestLayoutGenerationTests(unittest.TestCase):
         for old, new, message in mutations:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 api.validate_fdf(layout, FDF.read_text().replace(old, new))
+
+    def test_j613_layout_is_bound_to_its_board_and_matches_mu(self):
+        api = self.load_api()
+        layout = api.load_layout(J613_CONFIG)
+
+        self.assertEqual(layout.layout_version, api.J613_LAYOUT_VERSION)
+        self.assertEqual(layout.layout_version, 0x613)
+        self.assertEqual(layout.phys_base, 0x10050000000)
+        self.assertEqual(layout.firmware_base, 0x100510B4000)
+        self.assertEqual(layout.virtual_fb_size, 2560 * 1664 * 4)
+        self.assertEqual(layout.xhci_base, 0xB02280000)
+        # The m1n1 header is generated here; the Mu files are written by
+        # tools/j613_layout.py and checked value by value.
+        self.assertEqual(api.render_c_j613(layout), J613_C_HEADER.read_text())
+        api.validate_dsc_pcds(layout, J613_DSC.read_text())
+        api.validate_fdf(layout, J613_FDF.read_text())
+        with self.assertRaisesRegex(ValueError, "J613"):
+            api.render_c_j613(api.load_layout(CONFIG))
+        with self.assertRaisesRegex(ValueError, "PcdAdtPointer"):
+            api.validate_dsc_pcds(layout, J613_DSC.read_text().replace(
+                "PcdAdtPointer|0x10051000000", "PcdAdtPointer|0x10051004000"))
+        # The J313 header and DSC stay exactly what they were.
+        self.assertEqual(api.render_c(api.load_layout(CONFIG)), C_HEADER.read_text())
+
+    def test_j613_layout_tool_reproduces_the_checked_in_layout(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/j613_layout.py"), "--dram-base", "0x10000000000",
+             "--dram-size", "16G", "--dry-run"],
+            check=True, capture_output=True, text=True)
+        generated = json.loads(result.stdout[:result.stdout.index("}") + 1])
+        self.assertEqual(generated, json.loads(J613_CONFIG.read_text()))
+
+    def test_generator_check_passes(self):
+        subprocess.run([sys.executable, str(ROOT / "tools/generate_guest_layout.py"), "--check"],
+                       check=True, capture_output=True)
 
 
 if __name__ == "__main__":

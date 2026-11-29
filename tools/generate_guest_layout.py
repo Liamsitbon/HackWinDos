@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the m1n1 and Mu J313 guest-layout contracts."""
+"""Generate the m1n1 and Mu J313/J613 guest-layout contracts."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from guest_layout import load_layout, render_c, render_dsc, validate_fdf
+from guest_layout import (
+    J613_LAYOUT_VERSION,
+    load_layout,
+    render_c,
+    render_c_j613,
+    render_dsc,
+    validate_dsc_pcds,
+    validate_fdf,
+)
 
 
 CONFIG = ROOT / "config/j313-guest-layout.json"
@@ -19,6 +27,15 @@ OUTPUTS = {
 }
 FDF = ROOT / "mu/Platform/MacBookAirMid2020Pkg/MacBookAirMid2020.fdf"
 
+# J613: m1n1 header generated here; the Mu include and FDF base are written by
+# tools/j613_layout.py and only checked here.
+J613_CONFIG = ROOT / "config/j613-guest-layout.json"
+J613_OUTPUTS = {
+    ROOT / "m1n1_windows/src/hv_autonomous_layout_j613.generated.h": render_c_j613,
+}
+J613_FDF = ROOT / "mu/Platform/MacBookAirM3J613Pkg/MacBookAirM3J613.fdf"
+J613_DSC = ROOT / "mu/Platform/MacBookAirM3J613Pkg/J613GuestLayout.dsc.inc"
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -26,9 +43,16 @@ def main() -> int:
     args = parser.parse_args()
     layout = load_layout(CONFIG)
     validate_fdf(layout, FDF.read_text())
+    j613 = load_layout(J613_CONFIG)
+    if j613.layout_version != J613_LAYOUT_VERSION:
+        raise ValueError(f"{J613_CONFIG} must carry layout_version {J613_LAYOUT_VERSION:#x}")
+    validate_fdf(j613, J613_FDF.read_text())
+    validate_dsc_pcds(j613, J613_DSC.read_text())
     stale = []
-    for path, renderer in OUTPUTS.items():
-        content = renderer(layout)
+    jobs = [(path, renderer, layout) for path, renderer in OUTPUTS.items()]
+    jobs += [(path, renderer, j613) for path, renderer in J613_OUTPUTS.items()]
+    for path, renderer, selected in jobs:
+        content = renderer(selected)
         if args.check:
             if not path.exists() or path.read_text() != content:
                 stale.append(path.relative_to(ROOT))

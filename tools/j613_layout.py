@@ -40,7 +40,9 @@ J313 = {
     "virtual_fb_base": 0x85E000000,
 }
 FIXED = {
-    "layout_version": 1,
+    # Layout id 0x613 (format 1): binds a standalone boot.bin to the J613
+    # (guest_layout.py J613_LAYOUT_VERSION); m1n1 refuses it on other SoCs.
+    "layout_version": 0x613,
     "firmware_max_size": 0x1E00000,
     "adt_max_size": 0xB4000,
     "boot_args_size": 0x4000,
@@ -144,7 +146,7 @@ def main() -> int:
     layout = build(a.dram_base, a.dram_size)
     validate(layout)
     as_json = {k: (f"{v:#x}" if isinstance(v, int) and k not in (
-        "layout_version", "virtual_fb_width", "virtual_fb_height",
+        "virtual_fb_width", "virtual_fb_height",
         "virtual_fb_stride", "nvme_vintid", "cpu_count") else v)
         for k, v in layout.items()}
     text = json.dumps(as_json, indent=2) + "\n"

@@ -12,7 +12,8 @@ IMAGE_MAGIC = b"ASIWINGU"
 FORMAT_VERSION = 1
 IMAGE_ALIGNMENT = 0x4000
 MANIFEST_SIZE = 64
-_SUPPORTED_LAYOUT_VERSION = 1
+# 1 = J313, 0x613 = J613 (guest_layout.SUPPORTED_LAYOUT_VERSIONS)
+_SUPPORTED_LAYOUT_VERSIONS = (1, 0x613)
 _MANIFEST = struct.Struct("<8sHHIIIQQQII8s")
 DEFAULT_FLAGS = parse_profile().manifest_flags
 
@@ -46,7 +47,7 @@ def pack_image(
         raise ImageError("m1n1 image is empty")
     if not firmware:
         raise ImageError("firmware image is empty")
-    if layout_version != _SUPPORTED_LAYOUT_VERSION:
+    if layout_version not in _SUPPORTED_LAYOUT_VERSIONS:
         raise ImageError(f"unsupported layout version {layout_version}")
     try:
         profile_from_manifest_flags(flags)
@@ -131,7 +132,7 @@ def parse_image(image: bytes) -> tuple[Manifest, bytes]:
         raise ImageError(f"unsupported manifest flags {flags:#x}") from exc
     if reserved or reserved2 or reserved_tail != b"\0" * 8:
         raise ImageError("nonzero reserved manifest field")
-    if layout_version != _SUPPORTED_LAYOUT_VERSION:
+    if layout_version not in _SUPPORTED_LAYOUT_VERSIONS:
         raise ImageError(f"unsupported layout version {layout_version}")
     if payload_offset < header_size or payload_offset % IMAGE_ALIGNMENT:
         raise ImageError("payload offset is not 16 KiB aligned")

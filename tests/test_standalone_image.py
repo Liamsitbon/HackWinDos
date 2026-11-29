@@ -32,6 +32,18 @@ class StandaloneImageTests(unittest.TestCase):
         self.assertEqual(manifest.flags, 1)
         self.assertEqual(unpacked, firmware)
 
+    def test_j613_layout_id_round_trips_and_unknown_ids_are_refused(self):
+        api = self.load_api()
+        image = api.pack_image(b"m1n1", b"firmware", layout_version=0x613)
+        manifest, _ = api.parse_image(image)
+        self.assertEqual(manifest.layout_version, 0x613)
+
+        with self.assertRaisesRegex(api.ImageError, "layout version"):
+            api.pack_image(b"m1n1", b"firmware", layout_version=0x614)
+        header = C_HEADER.read_text()
+        self.assertRegex(header, r"#define HV_AUTONOMOUS_LAYOUT_J313 1u")
+        self.assertRegex(header, r"#define HV_AUTONOMOUS_LAYOUT_J613 0x613u")
+
     def test_pack_preserves_supported_launch_profile_flags(self):
         api = self.load_api()
 
