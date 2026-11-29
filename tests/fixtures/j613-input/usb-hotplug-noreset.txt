@@ -1,0 +1,11 @@
+TTY> dchid: AVHD device at 0x5300000000, GSIV 65
+TTY> dchid: bring-up done, keyboard ready
+TTY> usbhp: mode ON (cable event -> HCE to Windows -> ordered reset at its controller reset; ordered reset ON)
+TTY> usbhp: hpm1 initial status=0x10000000 data=0x00000000 int_event=0x0000000000000000 plug=0 conn=0 sink UFP(device) usb2=0 usb3=0
+TTY> usbhp: hpm1 raw status 0x10000000 -> 0x100248fd data 0x00000011 (t=75012 ms)
+TTY> usbhp: event #1 attach status=0x100248fd data=0x00000011 int_event=0x0000000000000002 plug=1 conn=6 source DFP(host) usb2=1 usb3=0
+TTY> usbhp: signal #1 for the attach: USBSTS.HCE + EINT + IMAN0.IP shown to Windows (asks for a controller reset)
+TTY> usbhp: xHCI interrupt (vINTID 857) sent: HCE
+TTY> usbhp: no controller reset 2000 ms after HCE (Windows read USBSTS 0 times, IMAN 0 times): adding USBSTS.HSE
+TTY> usbhp: xHCI interrupt (vINTID 857) sent: HSE
+TTY> usbhp: RESULT FAIL: Windows did not reset the controller within 10000 ms (USBSTS read 0 times, IMAN 0 times); HCE/HSE taken back, USB stays as before

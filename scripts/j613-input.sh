@@ -65,6 +65,34 @@ else
 fi
 
 K1=$(last "kbdlight: " | sed 's/^.*kbdlight: //'); [ -n "$K1" ] && info "keyboard backlight: $K1"
+if has "usbhp: mode (ON|WATCH)"; then
+    echo "-- USB hot-plug (experimental, j613 usb hotplug)"
+    info "$(last 'usbhp: mode' | sed 's/^.*usbhp: //')"
+    if has "usbhp: hpm1 initial"; then ok "port controller (hpm1) readable: $(first 'usbhp: hpm1 initial' | sed 's/^.*usbhp: hpm1 initial //')"
+    elif has "usbhp: hpm1 STATUS read failed"; then fail "port controller (hpm1) not readable: $(last 'usbhp: hpm1 STATUS read failed' | sed 's/^.*usbhp: //')"
+    else info "the watch never sampled the port controller (Windows did not get this far?)"; fi
+    N=$(grep -a -c "usbhp: event #" "$L")
+    if [ "$N" -gt 0 ]; then
+        info "$N cable event(s):"
+        grep -a "usbhp: event #[0-9]* [a-z]* status" "$L" | sed 's/^.*usbhp: event /           /; s/ int_event=.*plug=/ plug=/' | head -8
+    else
+        info "no plug/unplug seen: plug a USB stick into the Windows USB-C port (not the proxy cable's) while Windows runs"
+    fi
+    if has "usbhp: signal #"; then
+        S=$(grep -a -c "usbhp: signal #" "$L"); R=$(grep -a -c "usbhp: Windows reset the controller" "$L")
+        if [ "$R" -gt 0 ]; then ok "Windows reset the controller $R of $S time(s) it was asked: $(last 'usbhp: Windows reset the controller' | sed 's/^.*controller //; s/ (USBSTS.*//')"
+        else fail "Windows never reset the controller after HCE ($S signal(s))"; fi
+        has "usbhp: Windows read USBSTS" && info "Windows read USBSTS while asked: $(first 'usbhp: Windows read USBSTS' | sed 's/^.*usbhp: Windows read //')" ||
+            info "Windows never read USBSTS while asked (its ISR does not look at it)"
+        has "usbhp: xHCI interrupt NOT sent" && info "$(last 'usbhp: xHCI interrupt NOT sent' | sed 's/^.*usbhp: //')"
+    fi
+    has "usb: ordered reset (skipped|: DWC3 ID)" && fail "ordered reset did not run: $(last 'usb: ordered reset (skipped|: DWC3 ID)' | sed 's/^.*usb: //')"
+    grep -a "usbhp: RESULT" "$L" | tail -n 6 | while IFS= read -r line; do
+        r=$(echo "$line" | sed 's/^.*usbhp: RESULT //')
+        case "$r" in *FAIL*) printf '  [FAIL] %s\n' "$r" ;; *) printf '  [ok]   %s\n' "$r" ;; esac
+    done
+    has "usbhp: RESULT FAIL" && FAILED=1
+fi
 if has "wlan: (stage 2 probe|probe \\()"; then
     echo "-- built-in Wi-Fi"
     if has "wlan: link (up after|already up)"; then ok "PCIe link to the Wi-Fi chip is up"
