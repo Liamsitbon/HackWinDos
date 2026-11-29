@@ -1,3 +1,65 @@
+# J613: build 54, one run (EXP-20261129-062)
+
+Everything from build 53 (password way in, keyboard driver Code 10 fix) plus the new
+keyboard/trackpad driver 0.3 (Precision Touchpad gestures, Caps Lock LED, Fn lock) and
+the bug sweep. About 25 minutes. Use this instead of the build 53 section below.
+
+## A. On the Air, in macOS (one visit)
+
+```
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/d650444334b0aecf085f0e6b2f8b0e9af7af361e/scripts/j613-netkvm.sh -o /tmp/netkvm.sh && bash /tmp/netkvm.sh --password-only
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/d650444334b0aecf085f0e6b2f8b0e9af7af361e/scripts/j613-windows-diag.sh -o /tmp/diag.sh && bash /tmp/diag.sh
+```
+
+Stages the never-expire password job and driver 0.3 (replaces an older staged one).
+Shut down.
+
+## B. On the Hackintosh
+
+1. Merge PR #1 in windows-on-m1, m1n1_windows and apple_silicon_platforms_mu, then
+   `j613 pull`.
+2. Put `j613-features-54.tar.gz` in `~/Downloads`, delete older `j613-*.tar.gz` there.
+3. Old clock first (autologon works, the jobs run):
+
+```
+j613 clock off
+j613 mtp on
+j613 battery off
+j613 status
+j613 again
+```
+
+`j613 status`: next build `j613-features-54`, clock off, MTP on. At the desktop wait
+2 minutes, then try:
+   - type something; Caps Lock: the key's LED lights
+   - Fn+Esc, then F12 alone = volume up (Fn+Esc again turns it off)
+   - Settings > Bluetooth & devices > Touchpad shows the full page; two-finger scroll,
+     three-finger swipe
+   Then `j613 input`, keep the output.
+4. Real clock:
+
+```
+j613 clock on
+j613 again
+```
+
+Windows must sign in by itself. `j613 input` once more, then `j613 collect` and keep
+the file it names (no firmware, no Wi-Fi password in it).
+5. Next macOS visit: `bash /tmp/diag.sh --read` and `bash /tmp/netkvm.sh --read`.
+Send Claude both `j613 input` outputs, the collect file and those two.
+
+| You see | Do |
+|---|---|
+| "password has expired" in step 3 | `j613 clock 2024-04-02`, `j613 again` |
+| "password has expired" in step 4 | `j613 clock off`; the job did not run, paste `bash /tmp/netkvm.sh --read` |
+| Windows resets or blue-screens once the keyboard driver starts | `j613 mtp off`, `j613 again`, then `j613 collect` |
+| No Touchpad page, but the pointer moves | fine for now, note it |
+
+Optional, same session, if time: `j613 usb hotplug watch`, `j613 again`, plug a USB
+stick in at the desktop, `j613 input` (docs/J613-USB-HOTPLUG.md). Wi-Fi has its own
+sheet (docs/J613-WIFI.md). Booting without the Hackintosh (docs/J613-STANDALONE.md)
+changes the Air's boot files: only after you say yes.
+
 # J613: build 53, one run (EXP-20261129-061)
 
 Gets Windows past "password has expired" and starts the keyboard/trackpad driver

@@ -8164,3 +8164,23 @@ Superseded by EXP-20261107-024 before a hardware run (build 15 was never booted)
 - Failure modes: still Code 10 with AvhdStartReason 6 and ADT bytes in AvhdMagic = the
   page is still covered (paste hv.log lines with "HV:" and "dchid"); sign-in screen on
   the real clock = the job did not run (nopwexpire.txt missing: mailbox not reached).
+
+### EXP-20261129-062 — build 54: build 53 goals + driver 0.3 (PTP, Caps Lock LED, Fn lock), bug sweep (planned)
+
+- Recorded 2026-11-29 15:50 UTC. Build 54 = `j613-features-54.tar.gz` (SHA-256
+  9ce39f4a944682d349be07c742e18f9222490ea20303da3289a19e8539e96f34): m1n1 b9fdb28,
+  Mu 0807b44, root 81abb33; MANIFEST debug / virtual / uart, source_dirty false;
+  m1n1.macho 88713e56..., J613_EFI.fd 9a113a3d... (unchanged from 53), boot.bin
+  77cd60f4... (layout 0x613, standalone gate; not installed). Driver package:
+  CI run 46279947765, AppleMtpInput.sys ea393780... (CHG-20261129-062).
+- Supersedes the EXP-20261129-061 run (same two goals, same steps) and adds:
+  Precision Touchpad from MTP fingers, Caps Lock LED via KBD_LEDS, Fn+Esc lock,
+  Globe tap, guest-RAM-only DMA, vGIC fixes (CHG-20261129-058..062).
+- Run: docs/J613-TONIGHT.md, build 54 section.
+- Expected: everything EXP-061 expects; hv.log "keyboard LED output report 1" at
+  keyboard start and "keyboard LEDs 0x2 from the guest sent" on Caps Lock;
+  "dchid: Fn lock on" on Fn+Esc; Touchpad settings page present.
+- Failure modes: as EXP-061; "keyboard LED report failed" (typing must still work);
+  no Touchpad page = PTP descriptor refused (AppleInputDiag TrackpadVhfLastStatus);
+  a crash once the driver starts = `j613 mtp off` and `j613 collect`.
+

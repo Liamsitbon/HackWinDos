@@ -73,6 +73,11 @@ Working:
   build-j613-mtp-arm64; host tests `tests/test_apple_input_j613.py`).
 
 Open, in priority order:
+00. **Build 54 (2026-11-29, EXP-20261129-062, docs/J613-TONIGHT.md top)**: build 53's
+   goals + AppleMtpInput 0.3 (Precision Touchpad, Caps Lock LED, Fn lock; CI run
+   46279947765), bug sweep, USB hotplug (`j613 usb hotplug`), Wi-Fi WPA3 + saved networks
+   (`j613 wifi add`), standalone boot runtime (off; install-esp.sh needs the owner's yes,
+   docs/J613-STANDALONE.md). `j613 collect` makes one report file.
 0. **Build 53 (2026-11-29, EXP-20261129-061, docs/J613-TONIGHT.md top)**: root cause
    of AppleMtpInput Code 10 found: m1n1 hv_start() mapped the EL2 ADT over the AVHD
    page at 0x5300000000 (fixed in m1n1 d371f7c). Expired password ("password has
