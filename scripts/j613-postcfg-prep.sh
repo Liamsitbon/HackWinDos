@@ -35,7 +35,7 @@ for L in /Volumes/WINSRC/j613-postcfg.log /Volumes/WINSRC/j613-install.log; do
     fi
 done
 # WinPE scripts and the first-boot answer file, all from one reviewed commit
-PIN=e479e589635dc17b7524cb3bda6186a1eb0b0b88
+PIN=9549b3590b4e47142b49cc53d2ccf20b02aad958
 RAW=https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/$PIN/tools/j613/autoinstall
 for f in j613-install.cmd j613-jobs.cmd oobe-unattend.xml; do
     curl -fsSL "$RAW/$f" -o "/Volumes/WINSRC/$f" || die "download of $f failed"

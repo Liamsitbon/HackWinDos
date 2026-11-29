@@ -67,7 +67,7 @@ fi
 [ "$READ_ONLY" = 1 ] && exit 0
 
 # The job files, from one reviewed commit (CRLF for cmd.exe)
-PIN=9a4ff8b8100c5099bd4b4a370d12d4b688cbd943
+PIN=9549b3590b4e47142b49cc53d2ccf20b02aad958
 RAW=https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/$PIN/tools/j613/autoinstall
 mkdir -p "$J/lib"
 fetch() { # $1 file, $2 destination
