@@ -1,5 +1,5 @@
 {
-  "layout_version": 1,
+  "layout_version": "0x613",
   "firmware_max_size": "0x1e00000",
   "adt_max_size": "0xb4000",
   "boot_args_size": "0x4000",

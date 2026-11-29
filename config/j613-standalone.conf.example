@@ -1,0 +1,25 @@
+# J613 standalone switches (docs/J613-STANDALONE.md).
+# Copy to the Windows stub's ESP as m1n1/j613-standalone.conf.
+# Without that file, or with standalone=off, boot.bin falls back to
+# "Running proxy..." and the Hackintosh runs Windows as before.
+
+# Enter Windows without the Hackintosh. Off until the first hardware test.
+standalone=off
+
+# Keyboard/trackpad coprocessor (`j613 mtp on|off`). off also hides the
+# AVHD device from Windows (/chosen wom-avhd-off).
+mtp=on
+
+# Trackpad firmware: m1n1/tpmtfw-j613.bin, else apple/tpmtfw-j613.bin inside
+# the stub ESP's vendorfw/firmware.cpio. off = keyboard only.
+trackpad=on
+
+# Windows on the Air's panel (`j613 screen on`). Without a host this is the
+# only display. screen_rows: rows copied per tick, 0 = m1n1 default.
+screen=on
+screen_rows=0
+
+# Experimental, off as in assisted mode.
+battery=off
+kbdlight=off
+usb_reset=off
