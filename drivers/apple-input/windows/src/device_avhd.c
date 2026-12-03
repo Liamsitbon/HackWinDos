@@ -32,6 +32,8 @@ static BOOLEAN AiReadParameter(WDFDRIVER Driver, PCWSTR Name, BOOLEAN Default)
  * The VHF keyboard and touchpad live as long as this device (vhf_frontend_avhd.c):
  * Microsoft's VhfDelete page recommends deleting them from the cleanup
  * callback, where no PnP or power transition of this device is in progress.
+ * The device's child objects (wait locks, timer, interrupt) are already
+ * deleted here: AiVhfFrontendStop must not use them.
  */
 VOID AiAvhdEvtDeviceCleanup(WDFOBJECT Object)
 {

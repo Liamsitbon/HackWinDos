@@ -103,6 +103,9 @@ typedef struct _AI_DEVICE_CONTEXT {
     BOOLEAN KeyboardPublicationFailed;
     BOOLEAN TrackpadLastReportEmpty;
     UCHAR TrackpadReportedMode;   /* collection the last report went to */
+    /* last touchpad report 1 Windows accepted (trackpad_pipeline.c) */
+    BOOLEAN TrackpadLastPtpValid;
+    UCHAR TrackpadLastPtpReport[AI_PTP_INPUT_REPORT_SIZE];
     ULONG KeyboardVhfFailures;
     ULONG TrackpadVhfFailures;
     ULONGLONG KeyboardVhfRetryMs;

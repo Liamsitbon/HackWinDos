@@ -162,13 +162,23 @@ VOID AiVhfFrontendQuiesce(PAI_DEVICE_CONTEXT Context)
         AiKeyboardQuiesce(Context);
 }
 
-/* Device cleanup only (AiAvhdEvtDeviceCleanup): delete both VHF devices. */
+/*
+ * Device cleanup only (AiAvhdEvtDeviceCleanup): delete both VHF devices.
+ *
+ * No FrontendLock (or any other WDF object) here: the wait locks, the timer
+ * and the interrupt are children of the WDFDEVICE, and the framework deletes
+ * child objects, child cleanup callbacks first, before it calls the parent's
+ * EvtCleanupCallback (Microsoft, EVT_WDF_OBJECT_CONTEXT_CLEANUP remarks and
+ * "Framework Object Life Cycle"), so a child handle is not valid in this
+ * callback. Nothing else can touch the VHF state by now: ReleaseHardware
+ * stopped the transport, the timer and the interrupt work item were deleted
+ * with their parent, and the VHF callbacks never use FrontendLock.
+ */
 VOID AiVhfFrontendStop(PAI_DEVICE_CONTEXT Context)
 {
     PAGED_CODE();
-    if (!Context || !Context->FrontendLock)
+    if (!Context)
         return;
-    WdfWaitLockAcquire(Context->FrontendLock, NULL);
     if (Context->TrackpadVhfState != AiVhfAbsent) {
         Context->TrackpadVhfState = AiVhfStopping;
         AiTrackpadVhfStop(Context);
@@ -179,5 +189,4 @@ VOID AiVhfFrontendStop(PAI_DEVICE_CONTEXT Context)
         AiKeyboardVhfStop(Context);
         Context->KeyboardVhfState = AiVhfAbsent;
     }
-    WdfWaitLockRelease(Context->FrontendLock);
 }

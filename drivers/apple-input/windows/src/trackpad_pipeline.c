@@ -66,6 +66,12 @@ static VOID AiTrackpadSubmit(PAI_DEVICE_CONTEXT Context, const UCHAR *Report,
 
     Context->Diagnostics.TrackpadVhfLastStatus = status;
     if (NT_SUCCESS(status)) {
+        if (Length == AI_PTP_INPUT_REPORT_SIZE && Report[0] == AI_PTP_REPORT_INPUT) {
+            /* what Windows now has down (AiTrackpadPtpLiftAll) */
+            RtlCopyMemory(Context->TrackpadLastPtpReport, Report,
+                          AI_PTP_INPUT_REPORT_SIZE);
+            Context->TrackpadLastPtpValid = TRUE;
+        }
         Context->TrackpadConsecutiveSubmissionFailures = 0;
         Context->Diagnostics.TrackpadLastRejection = AiTrackpadRejectNone;
         AiCounterIncrement(&Context->Diagnostics.TrackpadReportSubmittedCount);
@@ -81,40 +87,54 @@ static VOID AiTrackpadSubmit(PAI_DEVICE_CONTEXT Context, const UCHAR *Report,
 }
 
 /*
- * Report every contact and the button up through the collection of Mode, and
- * keep contacts that are still down out of later reports. Current is this
- * frame's tracker output (its contacts, lifted ones included, are the ones
- * Windows knows about), or NULL outside a frame.
+ * Touchpad report 1 that lifts everything Windows has down: each contact
+ * with Tip set in the last report Windows accepted, again with its id and
+ * position but Tip clear, and the button up. Contacts Windows never saw down
+ * (touched down in this frame, or while a mode switch was pending) are not
+ * reported: a Tip-clear report is the end of a contact Windows already
+ * tracks. Returns 0 when nothing is held.
  */
-static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode,
-                              const struct ai_mtp_out_frame *Current)
+static size_t AiTrackpadPtpLiftAll(PAI_DEVICE_CONTEXT Context,
+                                   UCHAR Report[AI_PTP_INPUT_REPORT_SIZE])
+{
+    const UCHAR *last = Context->TrackpadLastPtpReport;
+    UCHAR count = 0;
+    UCHAR index;
+    USHORT scan;
+
+    if (!Context->TrackpadLastPtpValid)
+        return 0;
+    RtlZeroMemory(Report, AI_PTP_INPUT_REPORT_SIZE);
+    Report[0] = AI_PTP_REPORT_INPUT;
+    for (index = 0; index < last[33] && index < AI_PTP_MAX_CONTACTS; index++) {
+        const UCHAR *contact = last + 1u + (SIZE_T)index * 6u;
+
+        if (!(contact[0] & 2u))
+            continue;
+        RtlCopyMemory(Report + 1u + (SIZE_T)count * 6u, contact, 6u);
+        Report[1u + (SIZE_T)count * 6u] &= (UCHAR)~2u;   /* Tip Switch clear */
+        count++;
+    }
+    if (count == 0u && last[34] == 0u)
+        return 0;
+    scan = AiTrackpadNextScanTime(Context);
+    Report[31] = (UCHAR)scan;
+    Report[32] = (UCHAR)(scan >> 8);
+    Report[33] = count;
+    return AI_PTP_INPUT_REPORT_SIZE;
+}
+
+/*
+ * Report every contact and the button up through the collection of Mode, and
+ * keep contacts that are still down out of later reports.
+ */
+static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
 {
     UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
     size_t length = 0;
 
     if (Mode == 3u) {
-        struct ai_ptp_feature_state all;
-        struct ai_mtp_out_frame frame;
-        UCHAR index;
-
-        if (Current) {
-            frame = *Current;
-            frame.button = false;
-            frame.active_count = 0;
-            frame.confident_count = 0;
-            for (index = 0; index < frame.count; index++)
-                frame.contacts[index].tip = false;
-        } else {
-            ai_mtp_tracker_release(&Context->MtpTracker, &frame);
-        }
-        ai_ptp_feature_init(&all);
-        all.input_mode = 3u;
-        if (frame.count == 0u && Context->TrackpadLastReportEmpty)
-            length = 0;
-        else if (ai_mtp_ptp_encode(&Context->TrackpadAxisContract, &frame,
-                                   AiTrackpadNextScanTime(Context), &all,
-                                   report, sizeof(report), &length) != AI_OK)
-            length = 0;
+        length = AiTrackpadPtpLiftAll(Context, report);
     } else if (Context->MtpMouse.buttons != 0u) {
         if (ai_mtp_mouse_encode_release(&Context->MtpMouse, report,
                                         sizeof(report), &length) != AI_OK)
@@ -123,6 +143,28 @@ static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode,
     ai_mtp_tracker_suppress(&Context->MtpTracker);
     ai_mtp_mouse_reset(&Context->MtpMouse);
     Context->TrackpadLastReportEmpty = TRUE;
+    if (length)
+        AiTrackpadSubmit(Context, report, length);
+}
+
+/*
+ * An input mode switch that took effect at once (nothing on the surface when
+ * Windows set it, ai_ptp_set_feature) can still leave the button down in the
+ * old collection: a click held with no contact. Report it up there before
+ * the new collection takes over, or Windows keeps that button pressed.
+ */
+static VOID AiTrackpadReleaseButton(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
+{
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    size_t length = 0;
+
+    if (Mode == 3u) {
+        length = AiTrackpadPtpLiftAll(Context, report);
+    } else if (Context->MtpMouse.buttons != 0u) {
+        if (ai_mtp_mouse_encode_release(&Context->MtpMouse, report,
+                                        sizeof(report), &length) != AI_OK)
+            length = 0;
+    }
     if (length)
         AiTrackpadSubmit(Context, report, length);
 }
@@ -171,17 +213,26 @@ NTSTATUS AiTrackpadPipelineProcessMtp(
     KeReleaseSpinLock(&Context->TrackpadVhf.FeatureLock, old_irql);
 
     if (neutral_required) {
-        AiTrackpadRelease(Context, Context->TrackpadReportedMode, &output);
+        AiTrackpadRelease(Context, Context->TrackpadReportedMode);
         return STATUS_SUCCESS;
     }
-    if (features.mode_change_pending)
+    if (features.mode_change_pending) {
+        /*
+         * Nothing is reported until everything has lifted and the switch
+         * takes effect; a contact that touches down meanwhile was never
+         * reported down, so it must not be reported lifted (or moving) once
+         * the new collection takes over.
+         */
+        ai_mtp_tracker_suppress(&Context->MtpTracker);
         return STATUS_SUCCESS;
+    }
     if (features.input_mode != Context->TrackpadReportedMode) {
         /*
          * The switch took effect with nothing down (or after the release
          * above): the contacts of this frame touched down afterwards and
          * belong to the new collection; only the mouse state starts over.
          */
+        AiTrackpadReleaseButton(Context, Context->TrackpadReportedMode);
         ai_mtp_mouse_reset(&Context->MtpMouse);
         Context->TrackpadLastReportEmpty = TRUE;
         Context->TrackpadReportedMode = features.input_mode;
@@ -216,16 +267,32 @@ NTSTATUS AiTrackpadPipelineProcessMtp(
     return STATUS_SUCCESS;
 }
 
-/* Dx: report everything up through the collection in use; tracking restarts at D0. */
+/*
+ * Dx: report everything up through the collection in use; tracking restarts
+ * at D0. Windows then knows no contact, so the touchpad's feature state must
+ * not either: a stale ContactsActive would hold a later input mode switch
+ * (and drop every frame) until the first touch after D0 lifts, and a switch
+ * still pending from before Dx takes effect now.
+ */
 VOID AiTrackpadPipelineQuiesce(PAI_DEVICE_CONTEXT Context)
 {
+    KIRQL old_irql;
+
     if (!Context)
         return;
     if (AiTrackpadPipelineOpen(Context))
-        AiTrackpadRelease(Context, Context->TrackpadReportedMode, NULL);
+        AiTrackpadRelease(Context, Context->TrackpadReportedMode);
     ai_mtp_tracker_reset(&Context->MtpTracker);
     ai_mtp_mouse_reset(&Context->MtpMouse);
     Context->TrackpadLastReportEmpty = TRUE;
+    /* FeatureLock is initialized with the touchpad VHF device. */
+    if (Context->TrackpadVhfState == AiVhfRunning) {
+        KeAcquireSpinLock(&Context->TrackpadVhf.FeatureLock, &old_irql);
+        Context->TrackpadVhf.ContactsActive = FALSE;
+        Context->TrackpadVhf.NeutralRequired = FALSE;
+        (VOID)ai_ptp_feature_contacts_update(&Context->TrackpadVhf.Features, false);
+        KeReleaseSpinLock(&Context->TrackpadVhf.FeatureLock, old_irql);
+    }
 }
 
 VOID AiTrackpadRecordAxisDiagnostics(PAI_DEVICE_CONTEXT Context)
