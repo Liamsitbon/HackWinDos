@@ -22,6 +22,12 @@ its service attached. A symbol name does not prove that its protocol was decoded
 | [coprocessors](coprocessors/RTBuddy.kext.md) | RTKit mailbox transport; SEP/Touch ID optional |
 | [storage](storage/IONVMeFamily.kext.md) | ANS/NVMe; preserve the existing bridge before a native miniport |
 
+## Current system-wide research
+
+See the [ranked J413 catalog](catalog-j413/README.md) for the December macOS capture,
+and the [source and port research](catalog-j413/PLATFORM.md) for Aurora WDK, APFS
+and hardware ownership. The original per-driver notes below remain historical evidence.
+
 ## Local binary copies
 
 The ignored `.local/kext-research/` directory contains `bundles/<group>/`, the

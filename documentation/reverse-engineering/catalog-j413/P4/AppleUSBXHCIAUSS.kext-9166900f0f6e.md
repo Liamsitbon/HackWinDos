@@ -1,0 +1,53 @@
+# AppleUSBXHCIAUSS.kext
+
+Priority **P4** · Apple runtime, app components and alternatives without J413 evidence.
+
+Family **unqualified-variant**. This is a research ranking for J413, not proof of a device binding.
+
+Measured on `Mac14,2`, macOS build `26C5056a`.
+
+## Local evidence
+
+- Path: `/System/Library/Extensions/IOUSBHostFamily.kext/Contents/PlugIns/AppleUSBXHCIAUSS.kext`.
+- Component kind: `kext`.
+- Bundle identifier: `com.apple.driver.usb.AppleUSBXHCIAUSS`.
+- Version: `1.2`.
+- Declared executable: `AppleUSBXHCIAUSS`.
+- Loaded kernel ID: no.
+- Kernel fileset entry: no.
+- Bundle manifest: `Contents/Info.plist`.
+
+## Dependencies and matching
+
+- Declared kernel dependency `com.apple.driver.AppleARMPlatform`.
+- Declared kernel dependency `com.apple.driver.IOSlaveProcessor`.
+- Declared kernel dependency `com.apple.driver.RTBuddy`.
+- Declared kernel dependency `com.apple.driver.usb.AppleUSBCommon`.
+- Declared kernel dependency `com.apple.driver.usb.AppleUSBXHCI`.
+- Declared kernel dependency `com.apple.iokit.IOAccessoryManager`.
+- Declared kernel dependency `com.apple.iokit.IOPortFamily`.
+- Declared kernel dependency `com.apple.iokit.IOThunderboltFamily`.
+- Declared kernel dependency `com.apple.iokit.IOUSBHostFamily`.
+- Declared kernel dependency `com.apple.kpi.bsd`.
+- Declared kernel dependency `com.apple.kpi.iokit`.
+- Declared kernel dependency `com.apple.kpi.libkern`.
+- Declared kernel dependency `com.apple.kpi.mach`.
+- Declared kernel dependency `com.apple.kpi.private`.
+- Declared kernel dependency `com.apple.kpi.unsupported`.
+
+### AppleUSBXHCIAUSS
+
+- `IOClass` — `"AppleT6050USBXHCIAUSS"`
+- `IOProviderClass` — `"AppleARMIODevice"`
+- `IONameMatch` — `"usb-auss,t6050"`
+- `observed_classes` — `[]`
+
+## Windows boundary
+
+Confirm board, chip and provider before assigning this inactive variant to the J413 hardware path.
+
+The manifest exposes dependencies and matching rules. Internal control flow, firmware messages,
+register semantics and Windows runtime behavior require separate evidence.
+An observed IOKit class name is a correlation and may match several bundles.
+
+[Platform research and source references](../PLATFORM.md)
