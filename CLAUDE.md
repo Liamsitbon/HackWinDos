@@ -25,6 +25,8 @@ This file is the operational state for an agent running **on the Hackintosh**
 
 ## Commands (`scripts/j613`)
 
+- `j613 go [N]`  one-command pre-run checklist (pull, pick build, status, watcher, run); `j613 help` lists all
+- `j613 lid on|poll|off` (experimental lid switch + power button, build 55+)
 - `j613 watch`  watcher: runs the newest `~/Downloads/j613-*.tar.gz`, follow mode
 - `j613 again`  re-run the current build (watcher must be running)
 - `j613 log`    MTP/DockChannel lines of `hv.log`; `j613 hv` tail of `hv.log`
@@ -59,7 +61,7 @@ This file is the operational state for an agent running **on the Hackintosh**
 - Commit before building so MANIFEST.json says `source_dirty: false`.
 - CI artifacts without login and the trackpad firmware: see docs/J613-HANDOFF.md §3, §6.
 
-## State (2026-11-09)
+## State (2026-12-03)
 
 Working:
 - SMP, Windows 11 Pro on the internal SSD (assisted, virtual display only;
@@ -73,6 +75,12 @@ Working:
   build-j613-mtp-arm64; host tests `tests/test_apple_input_j613.py`).
 
 Open, in priority order:
+000. **Build 55 (2026-12-03, EXP-20261203-063, docs/J613-TONIGHT.md top)**: build 54's run
+   (never ran) + round-3 bug hunt (CHG-20261203-001..012: vGIC SPI priorities, PSCI CPU_ON,
+   ICC traps, NVMe shutdown flush + lost IRQ, virtio alignment, escan bounds, adt.rs tree,
+   Mu PPTT/FADT/RTC), `j613 lid on|poll|off` (opt-in, docs/J613-LID.md, vINTID 68, 0xc25),
+   `j613 go` / `j613 help`, standalone RTC clock + ESP log + Wi-Fi (boot.bin, not installed).
+   Driver round-3 fixes (CHG-20261203-012) are in the tree but not in a pinned CI package yet.
 00. **Build 54 (2026-11-29, EXP-20261129-062, docs/J613-TONIGHT.md top)**: build 53's
    goals + AppleMtpInput 0.3 (Precision Touchpad, Caps Lock LED, Fn lock; CI run
    46279947765), bug sweep, USB hotplug (`j613 usb hotplug`), Wi-Fi WPA3 + saved networks

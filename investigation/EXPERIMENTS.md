@@ -8184,3 +8184,24 @@ Superseded by EXP-20261107-024 before a hardware run (build 15 was never booted)
   no Touchpad page = PTP descriptor refused (AppleInputDiag TrackpadVhfLastStatus);
   a crash once the driver starts = `j613 mtp off` and `j613 collect`.
 
+
+### EXP-20261203-063 — build 55: build 54 goals + round-3 bug fixes, lid switch, standalone clock/log/Wi-Fi (planned)
+
+- Recorded 2026-12-03 20:20 UTC. Build 55 = `j613-features-55.tar.gz` (SHA-256
+  7b9957b09f2b6de858ef2d081fd636efc305b8f8f0a2d7e3b47ef639c75be70e): m1n1 98842aa,
+  Mu 91c07ee, root a6b195b; MANIFEST debug / virtual / uart, platform j613, source_dirty
+  false; m1n1.macho a61c3bb5..., J613_EFI.fd c3c7e9da... (new: PPTT/FADT/RTC fixes, lid
+  devices), boot.bin a9dac420... (standalone: RTC clock, ESP log, Wi-Fi; not installed).
+  Driver package unchanged from build 54 (CI run 46279947765, AppleMtpInput.sys
+  ea393780...); the round-3 driver fixes (CHG-20261203-012) need their own CI package.
+- Build 54 (EXP-20261129-062) never ran; this run replaces it with the same steps.
+- New in m1n1 for this run (CHG-20261203-001..011): vGIC SPI priorities (every SPI had
+  the wrong one), byte priority writes, PSCI CPU_ON bad MPIDR no longer panics EL2,
+  ICC trap handlers, NVMe shutdown flush + lost-interrupt re-arm + PRP chains, virtio
+  ring alignment, escan bounds, adt.rs tree fix. Opt-in: `j613 lid on` (EXP after this).
+- Run: docs/J613-TONIGHT.md, build 55 section.
+- Expected: everything EXP-062 expects; a clean Windows shutdown leaves no
+  "NVMe shutdown: backend flush failed" in hv.log and no chkdsk on the next boot.
+- Failure modes: as EXP-062; new IRQ priorities could change Windows behaviour (watch
+  for bugcheck 0xC8 / IRQL issues: `j613 collect`); a boot that no longer reaches
+  "Running proxy..." points at the adt.rs change (CHG-20261203-010): go back to build 54.

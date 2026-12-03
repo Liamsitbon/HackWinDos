@@ -1,3 +1,62 @@
+# J613: build 55, one run (EXP-20261203-063)
+
+Build 54's run (it never ran) with about 40 more bug fixes in m1n1, Mu and the
+scripts. About 25 minutes. Use this instead of the build 54 section below.
+
+## A. On the Air, in macOS (one visit)
+
+```
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/a6b195b53a11370eb9d50910477c9151b30e0ed4/scripts/j613-netkvm.sh -o /tmp/netkvm.sh && bash /tmp/netkvm.sh --password-only
+curl -fsSL https://raw.githubusercontent.com/tttttianqiu-maker/windows-on-m1/a6b195b53a11370eb9d50910477c9151b30e0ed4/scripts/j613-windows-diag.sh -o /tmp/diag.sh && bash /tmp/diag.sh
+```
+
+Stages the never-expire password job and keyboard driver 0.3. Shut down.
+
+## B. On the Hackintosh
+
+1. `j613 pull`
+2. Put `j613-features-55.tar.gz` in `~/Downloads`.
+3. Old clock first (autologon works, the jobs run):
+
+```
+j613 clock off
+j613 mtp on
+j613 battery off
+j613 go 55
+```
+
+`j613 go` checks the build, shows `j613 status`, starts the watcher if needed (asks
+first) and runs it. At the desktop wait 2 minutes, then try:
+   - type something; Caps Lock: the key's LED lights
+   - Fn+Esc, then F12 alone = volume up (Fn+Esc again turns it off)
+   - Settings > Bluetooth & devices > Touchpad shows the full page; two-finger scroll,
+     three-finger swipe
+   Then `j613 input`, keep the output. Shut Windows down from the Start menu.
+4. Real clock:
+
+```
+j613 clock on
+j613 again
+```
+
+Windows must sign in by itself (and no disk check after step 3's shutdown).
+`j613 input` once more, then `j613 collect` and keep the file it names.
+5. Next macOS visit: `bash /tmp/diag.sh --read` and `bash /tmp/netkvm.sh --read`.
+Send Claude both `j613 input` outputs, the collect file and those two.
+
+| You see | Do |
+|---|---|
+| "password has expired" in step 3 | `j613 clock 2024-04-02`, `j613 again` |
+| "password has expired" in step 4 | `j613 clock off`; the job did not run, paste `bash /tmp/netkvm.sh --read` |
+| Windows resets or blue-screens once the keyboard driver starts | `j613 mtp off`, `j613 again`, then `j613 collect` |
+| Never reaches "Running proxy..." / m1n1 crash at start | `j613 go 54` (build 54), tell Claude |
+| No Touchpad page, but the pointer moves | fine for now, note it |
+
+Optional, if time: `j613 lid on`, `j613 again`, in Windows set the lid action to
+"Do nothing" (docs/J613-LID.md), close and open the lid, press Touch ID once,
+`j613 input`. Wi-Fi: docs/J613-WIFI.md. Booting without the Hackintosh
+(docs/J613-STANDALONE.md) changes the Air's boot files: only after you say yes.
+
 # J613: build 54, one run (EXP-20261129-062)
 
 Everything from build 53 (password way in, keyboard driver Code 10 fix) plus the new
