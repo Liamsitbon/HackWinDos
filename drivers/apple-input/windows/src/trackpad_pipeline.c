@@ -127,6 +127,32 @@ static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode,
         AiTrackpadSubmit(Context, report, length);
 }
 
+/*
+ * An input mode switch that took effect at once (nothing on the surface when
+ * Windows set it, ai_ptp_set_feature) can still leave the button down in the
+ * old collection: a click held with no contact. Report it up there before
+ * the new collection takes over, or Windows keeps that button pressed.
+ */
+static VOID AiTrackpadReleaseButton(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
+{
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    size_t length = 0;
+
+    if (Mode == 3u) {
+        /* No contact was down, so a non-empty last report means the button. */
+        if (!Context->TrackpadLastReportEmpty &&
+            ai_ptp_encode_neutral(AiTrackpadNextScanTime(Context), report,
+                                  sizeof(report), &length) != AI_OK)
+            length = 0;
+    } else if (Context->MtpMouse.buttons != 0u) {
+        if (ai_mtp_mouse_encode_release(&Context->MtpMouse, report,
+                                        sizeof(report), &length) != AI_OK)
+            length = 0;
+    }
+    if (length)
+        AiTrackpadSubmit(Context, report, length);
+}
+
 NTSTATUS AiTrackpadPipelineProcessMtp(
     PAI_DEVICE_CONTEXT Context, const UCHAR *Report, SIZE_T Length)
 {
@@ -182,6 +208,7 @@ NTSTATUS AiTrackpadPipelineProcessMtp(
          * above): the contacts of this frame touched down afterwards and
          * belong to the new collection; only the mouse state starts over.
          */
+        AiTrackpadReleaseButton(Context, Context->TrackpadReportedMode);
         ai_mtp_mouse_reset(&Context->MtpMouse);
         Context->TrackpadLastReportEmpty = TRUE;
         Context->TrackpadReportedMode = features.input_mode;
@@ -216,9 +243,17 @@ NTSTATUS AiTrackpadPipelineProcessMtp(
     return STATUS_SUCCESS;
 }
 
-/* Dx: report everything up through the collection in use; tracking restarts at D0. */
+/*
+ * Dx: report everything up through the collection in use; tracking restarts
+ * at D0. Windows then knows no contact, so the touchpad's feature state must
+ * not either: a stale ContactsActive would hold a later input mode switch
+ * (and drop every frame) until the first touch after D0 lifts, and a switch
+ * still pending from before Dx takes effect now.
+ */
 VOID AiTrackpadPipelineQuiesce(PAI_DEVICE_CONTEXT Context)
 {
+    KIRQL old_irql;
+
     if (!Context)
         return;
     if (AiTrackpadPipelineOpen(Context))
@@ -226,6 +261,14 @@ VOID AiTrackpadPipelineQuiesce(PAI_DEVICE_CONTEXT Context)
     ai_mtp_tracker_reset(&Context->MtpTracker);
     ai_mtp_mouse_reset(&Context->MtpMouse);
     Context->TrackpadLastReportEmpty = TRUE;
+    /* FeatureLock is initialized with the touchpad VHF device. */
+    if (Context->TrackpadVhfState == AiVhfRunning) {
+        KeAcquireSpinLock(&Context->TrackpadVhf.FeatureLock, &old_irql);
+        Context->TrackpadVhf.ContactsActive = FALSE;
+        Context->TrackpadVhf.NeutralRequired = FALSE;
+        (VOID)ai_ptp_feature_contacts_update(&Context->TrackpadVhf.Features, false);
+        KeReleaseSpinLock(&Context->TrackpadVhf.FeatureLock, old_irql);
+    }
 }
 
 VOID AiTrackpadRecordAxisDiagnostics(PAI_DEVICE_CONTEXT Context)

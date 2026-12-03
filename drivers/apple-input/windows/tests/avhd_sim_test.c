@@ -779,6 +779,68 @@ static void test_vhf_backoff_and_version1(void)
     device_cleanup();
 }
 
+/* Input mode switches around a held button and around Dx. */
+static void test_mode_switch_edges(void)
+{
+    struct finger f1 = {1, 0, 0, 0, 0, 0, 0};
+    WDF_POWER_DEVICE_STATE d3 = 4;
+    int before;
+
+    model_reset(2);
+    device_up();
+    all_ready();
+    tick();
+    assert(g_ctx.TrackpadVhfState == AiVhfRunning);
+
+    /*
+     * 1. Mouse mode, the button held with nothing on the surface, then
+     *    Windows sets mode 3: the switch is immediate (no contacts), and the
+     *    mouse button must be reported up before the touchpad takes over.
+     */
+    touch(NULL, 0, 1);
+    assert(g_vhf[TP].last[0] == AI_MTP_MOUSE_REPORT_ID && g_vhf[TP].last[1] == 1);
+    set_feature(AI_PTP_REPORT_INPUT_MODE, 3);
+    assert(!g_ctx.TrackpadVhf.Features.mode_change_pending);
+    before = g_vhf[TP].submits;
+    touch(NULL, 0, 0);
+    assert(g_vhf[TP].submits == before + 1);
+    assert(g_vhf[TP].last_len == AI_MTP_MOUSE_REPORT_SIZE &&
+           g_vhf[TP].last[0] == AI_MTP_MOUSE_REPORT_ID && g_vhf[TP].last[1] == 0);
+    assert(g_ctx.TrackpadReportedMode == 3u);
+
+    /* 2. the same the other way: touchpad button held, Windows sets mode 0 */
+    touch(NULL, 0, 1);
+    assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_BUTTON(g_vhf[TP].last) == 1);
+    set_feature(AI_PTP_REPORT_INPUT_MODE, 0);
+    before = g_vhf[TP].submits;
+    touch(NULL, 0, 0);
+    assert(g_vhf[TP].submits == before + 1);
+    assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_BUTTON(g_vhf[TP].last) == 0 &&
+           PTP_COUNT(g_vhf[TP].last) == 0);
+    assert(g_ctx.TrackpadReportedMode == 0u);
+
+    /*
+     * 3. Mode 3 set while a finger is down (pending), the device sleeps with
+     *    the finger down and wakes with it lifted: the first touch after D0
+     *    must reach Windows through the new collection, not wait for a lift.
+     */
+    touch(&f1, 1, 0);
+    set_feature(AI_PTP_REPORT_INPUT_MODE, 3);
+    assert(g_ctx.TrackpadVhf.Features.mode_change_pending);
+    touch(&f1, 1, 0);                  /* old collection: everything up */
+    assert(AppleInputEvtDeviceD0ExitPreInterruptsDisabled(NULL, d3) == STATUS_SUCCESS);
+    assert(AppleInputEvtDeviceD0Entry(NULL, d3) == STATUS_SUCCESS);
+    assert(AppleInputEvtDeviceD0EntryPostInterruptsEnabled(NULL, d3) == STATUS_SUCCESS);
+    tick();
+    before = g_vhf[TP].submits;
+    touch(&f1, 1, 0);
+    assert(g_vhf[TP].submits == before + 1);
+    assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 1 &&
+           ptp_flags(g_vhf[TP].last, 0) == 3u);
+    touch(NULL, 0, 0);
+    device_cleanup();
+}
+
 /* No interrupt resource (AI_AVHD_START_FLAG_NO_INTERRUPT) and TransportOnly. */
 static void test_no_interrupt_and_transport_only(void)
 {
@@ -827,6 +889,7 @@ int main(void)
     test_publish_keyboard_and_leds();
     test_trackpad_and_power();
     test_bad_reports();
+    test_mode_switch_edges();
     test_vhf_backoff_and_version1();
     test_no_interrupt_and_transport_only();
     printf("avhd_sim: all tests passed (kbd submits %d, ptp submits %d, irq acks %lu)\n",
