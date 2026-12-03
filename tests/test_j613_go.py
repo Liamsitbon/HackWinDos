@@ -307,6 +307,10 @@ class NotABuildTests(unittest.TestCase):
             r = sb.go()
             self.assertEqual(r.returncode, 0, r.stdout)
             self.assertIn("j613-54.tar.gz: checksums match", r.stdout)
+            r = sb.go(str(sb.home / "Downloads" / "j613-report-20261201-111111.tar.gz"),
+                      answers="y")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("not a build", r.stdout)
         finally:
             sb.close()
 

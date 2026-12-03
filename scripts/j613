@@ -10,7 +10,7 @@ cd "$ROOT" || exit 1
 # listed, so the list can never miss a command.
 help() {
     echo "j613 <command>   (the Hackintosh side of the J613 runs; repo $ROOT)"
-    awk '/^case "\$\{1:-help\}" in/ { on = 1; next }
+    awk 'index($0, "case \"${1:-help}\" in") == 1 { on = 1; next }
          !on { next }
          /^esac/ { exit }
          /^    #: / { sub(/^    #: /, ""); doc[++n] = $0; next }

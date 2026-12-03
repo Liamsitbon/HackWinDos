@@ -75,7 +75,7 @@ if git rev-parse --git-dir >/dev/null 2>&1 && git rev-parse -q --verify '@{u}' >
                      "git status   shows what is in the way"
             info "pulled: now at $(git rev-parse --short HEAD)"
         else
-            info "not pulled: this run uses the checkout as it is"
+            info "not pulled now (each run still pulls fast-forward by itself, j613-run.sh)"
         fi
     else
         info "up to date with origin ($BR $(git rev-parse --short HEAD))"
@@ -123,6 +123,9 @@ case "$WANTED" in
             done | wc -l | tr -d ' ')
         [ "$N" -gt 1 ] && info "$N files match $WANTED: taking the newest, $(basename "$WANT")" ;;
 esac
+builds | grep -q -x -F "$WANT" ||
+    stop "$(basename "$WANT") is a Wi-Fi firmware pack, a report or a probe, not a build" \
+         "j613 go   (the newest build), or j613 go <build number>"
 if [ "$WANT" != "$NEWEST" ]; then
     echo "    you asked for $(basename "$WANT"), but the watcher runs the NEWEST build, which is"
     echo "    $(basename "$NEWEST"). Newer than the one you want:"
