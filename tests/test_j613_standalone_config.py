@@ -58,10 +58,10 @@ int main(int argc, char **argv) {
     fclose(f);
     if (!hv_j613_config_parse(text, n, &c))
         return 2;
-    printf("%d %d %d %d %u %d %d %d %u %d %d %d %d\n", c.standalone, c.mtp, c.trackpad, c.screen,
+    printf("%d %d %d %d %u %d %d %d %u %d %d %d %d %d\n", c.standalone, c.mtp, c.trackpad, c.screen,
            c.screen_rows, c.battery, c.kbdlight == HV_J613_KBDLIGHT_OFF ? -1 : (int)c.kbdlight,
            c.usb_reset, c.unknown_keys, (int)c.clock.mode, c.tz.set, c.tz.std_offset,
-           c.tz.has_dst ? c.tz.dst_offset : 0);
+           c.tz.has_dst ? c.tz.dst_offset : 0, c.log_esp);
     return 0;
 }
 """
@@ -88,11 +88,12 @@ def test_example_is_valid_and_off(parser):
     res = run(parser, EXAMPLE)
     assert res.returncode == 0
     fields = tuple(map(int, res.stdout.split()))
-    # standalone mtp trackpad screen rows battery kbdlight usb unknown | clock tz std dst
+    # standalone mtp trackpad screen rows battery kbdlight usb unknown | clock tz std dst | log
     assert fields[:9] == (0, 1, 1, 1, 0, 0, -1, 0, 0)
     # clock=on (the RTC) in the Windows install's zone, W. Europe Standard Time
     # (tools/j613/autoinstall/oobe-unattend.xml): CET/CEST
-    assert fields[9:] == (0, 1, 3600, 7200)
+    assert fields[9:13] == (0, 1, 3600, 7200)
+    assert fields[13] == 1  # log=esp
 
 
 def test_example_names_every_switch_the_parser_knows():
@@ -124,7 +125,7 @@ def test_example_alternative_zone_line_is_valid(parser, tmp_path):
     conf.write_text(re.sub(r"^tz=.*$", alt[1], text, flags=re.M))
     res = run(parser, conf)
     assert res.returncode == 0
-    assert res.stdout.split()[10:] == ["1", "3600", "0"]
+    assert res.stdout.split()[10:13] == ["1", "3600", "0"]
     both = tmp_path / "both.conf"
     both.write_text(text + alt[1] + "\n")
     assert run(parser, both).returncode == 2  # two zone sources: invalid
@@ -198,3 +199,16 @@ def test_tz_offsets_match_the_tz_database(parser, zone):
     bad = [(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(), g, w)
            for t, g, w in zip(stamps, map(int, got), want) if g != w]
     assert not bad, (footer, bad[:5])
+
+
+def test_log_switch(parser, tmp_path):
+    """log=esp|off (hv_j613_log.c): esp by default, off turns the ESP write off, nothing else."""
+    off = tmp_path / "off.conf"
+    off.write_text(EXAMPLE.read_text().replace("log=esp", "log=off"))
+    assert run(parser, off).stdout.split()[-1] == "0"
+    default = tmp_path / "default.conf"
+    default.write_text("standalone=on\n")
+    assert run(parser, default).stdout.split()[-1] == "1"
+    bad = tmp_path / "bad.conf"
+    bad.write_text("log=on\n")
+    assert run(parser, bad).returncode == 2
