@@ -65,6 +65,32 @@ else
 fi
 
 K1=$(last "kbdlight: " | sed 's/^.*kbdlight: //'); [ -n "$K1" ] && info "keyboard backlight: $K1"
+if has "lid: lid switch \+ power button ON"; then
+    echo "-- lid switch + power button (experimental, j613 lid)"
+    info "$(last 'lid: lid switch \+ power button ON' | sed 's/^.*lid: lid switch + power button //')"
+    if has "lid: start: MSLD ok"; then ok "m1n1 reads the lid (MSLD): $(last 'lid: start:' | sed 's/^.*lid: start: //')"
+    else fail "lid state unreadable: $(last 'lid: start:' | sed 's/^.*lid: start: //')"; fi
+    has "lid: NTAP write failed" && fail "SMC events not enabled: $(last 'lid: NTAP write failed' | sed 's/^.*lid: //')"
+    has "lid: (SMC mailbox error|[0-9]+ SMC reads failed|one SMC poll took)" &&
+        fail "m1n1 stopped watching: $(last 'lid: (SMC mailbox error|[0-9]+ SMC reads failed|one SMC poll took)' | sed 's/^.*lid: //')"
+    if has "lid: Windows read the lid/button flags"; then ok "Windows found the devices: $(first 'lid: Windows read the lid/button flags' | sed 's/^.*first time //')"
+    else fail "Windows never looked at the lid/button (Mu FD without LID0/PWRB, or Windows did not boot)"; fi
+    if has "lid: Windows connected the lid/button event interrupt"; then ok "Windows connected the event interrupt (GED LGED)"
+    else fail "Windows never connected the lid/button event interrupt (GED LGED not started)"; fi
+    N=$(grep -a -c -E "lid: (lid closed|lid opened|power button pressed)" "$L")
+    if [ "$N" -gt 0 ]; then
+        info "$N lid/button change(s):"
+        grep -a -E "lid: (lid closed|lid opened|power button pressed|power button held long)" "$L" | sed 's/^.*lid: /           /' | head -8
+        E=$(grep -a -c -E "lid: (lid closed|lid opened|power button pressed) \(SMC event" "$L")
+        [ "$E" -gt 0 ] && ok "SMC events arrive ($E)" || info "no SMC event seen: changes came from the 1-2 s reads only"
+        T=$(grep -a -c "lid: Windows took events" "$L")
+        if [ "$T" -gt 0 ]; then ok "Windows took $T event batch(es) (_EVT -> Notify)"
+        else fail "Windows never read the events (no _EVT run)"; fi
+    else
+        info "no lid/button change seen: close the lid for 3 s and press the power (Touch ID) button once while Windows runs"
+    fi
+    O=$(grep -a -c "lid: other SMC event" "$L"); [ "$O" -gt 0 ] && info "$O other SMC event(s) ignored (first: $(first 'lid: other SMC event' | sed 's/^.*event //; s/ .*//'))"
+fi
 if has "usbhp: mode (ON|WATCH)"; then
     echo "-- USB hot-plug (experimental, j613 usb hotplug)"
     info "$(last 'usbhp: mode' | sed 's/^.*usbhp: //')"

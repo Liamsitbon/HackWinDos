@@ -473,6 +473,24 @@ if (os.environ.get("J613_BATTERY") == "1" or
     except Exception as e:  # older m1n1 without P_HV_BATTERY_MODE
         print(f"WARNING: this m1n1 cannot serve the battery ({e})")
 
+# `j613 lid on|poll`: m1n1 reads the SMC lid switch + power button (Linux macsmc-input keys
+# MSLD/bHLD; `on` also the SMC events) -> Windows ACPI LID0/PWRB + GED LGED on the AVHD page.
+# Experimental, off by default (tools/j613/lid.py, docs/J613-LID.md).
+try:
+    from tools.j613 import lid as _lid
+    _lid_mode = _lid.mode_from(os.environ, pathlib.Path(__file__).resolve().parent / "firmware")
+except ValueError as e:
+    print(f"WARNING: {e}; lid switch + power button stay off")
+    _lid_mode = 0
+if _lid_mode:
+    try:
+        if p.hv_lid_mode(_lid_mode) == 1:
+            print(f"Windows lid switch + power button: {_lid.describe(_lid_mode)} (hv.log 'lid:')")
+        else:
+            print("WARNING: m1n1 could not set up the lid switch + power button (hv.log 'lid:')")
+    except Exception as e:  # older m1n1 without P_HV_LID_MODE
+        print(f"WARNING: this m1n1 cannot serve the lid switch + power button ({e})")
+
 # `j613 kbdlight on [level]`: m1n1 drives the keyboard backlight (fpwm1) and takes
 # Fn+F5/Fn+F6 for darker/brighter. Experimental, off by default.
 _kbl = pathlib.Path(__file__).resolve().parent / "firmware" / "kbdlight"
