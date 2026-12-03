@@ -1609,6 +1609,27 @@ int main(void)
         CHECK(log_has_since(m, "wlan: signal: RSSI -80 dBm (weak), rate 433.0 Mbit/s, channel 36 "
                                "(5 GHz), 3 reconnect(s)\n"));
 
+        /* ---- standalone boot (wifi=on): the join starts without waiting and runs from
+           brcm_conn_poll (wlan_poll while Windows boots) ---- */
+        aps[0].rssi = -60;
+        brcm_conn_set_networks(nets, 1);
+        drop_link();
+        m = log_mark();
+        e0 = escans;
+        j0 = njlog;
+        CHECK(brcm_conn_start() == 0);
+        CHECK(escans == e0 && njlog == j0); /* nothing happens before the first poll */
+        CHECK(log_has_since(m, "wlan: joining in the background (scan, then the strongest saved "
+                               "network)\n"));
+        CHECK(run_until(m, "wlan: CONNECTED to 02:00:00:00:00:01", 20000));
+        CHECK(escans == e0 + 1 && brcm_conn_quality()->valid);
+        CHECK(brcm_conn_start() == 0 && escans == e0 + 1); /* already connected: no new round */
+        brcm_conn_set_networks(nets, 0);
+        m = log_mark();
+        CHECK(brcm_conn_start() == -1 && log_has_since(m, "wlan: no saved network, not joining\n"));
+        brcm_conn_set_networks(nets, 1);
+        CHECK(brcm_conn_connect(60000) == 0);
+
         /* ---- no password or key in the log or left in DMA memory ---- */
         const char *secrets[] = {pw_home, pw_office, pw_loft, pw_attic, pw_corp, pw_wrong, good_pass};
         for (u32 n = 0; n < ARRAY_SIZE(secrets); n++) {

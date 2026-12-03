@@ -31,7 +31,7 @@ falls back to "Running proxy..." exactly as today:
    2. Checks the heap is below the guest.
    3. Runs `nvme_init`.
    4. Reads the switches (`rust_esp_read_file`, first ESP that has the file).
-   5. Loads the trackpad firmware.
+   5. Loads the trackpad firmware, and the Wi-Fi files when `wifi=boot|on` ("Wi-Fi" below).
    6. Picks the vUART target.
    7. Checks the RAM bounds.
    8. Builds the J613 launch-contract golden and preflights PRE_HV_INIT.
@@ -77,7 +77,7 @@ Status values:
 | `j613 kbdlight on N` | `hv_kbdlight_setup` | ported |
 | `--ramdisk` | not loaded; its window is kept free (Windows boots from the SSD) | not needed |
 | `j613 clock` → `/chosen wom-wall-clock` | — | **missing**: m1n1 has no RTC reader. Asahi's rtc-macsmc needs the SMC counter plus an offset from PMU NVMEM. Without it Mu uses its default time (2019-01) |
-| Built-in Wi-Fi (`j613 wifi …`) | — | **missing**: another agent's area; it would also need the Wi-Fi firmware and the network on the ESP |
+| Built-in Wi-Fi (`j613 wifi probe/boot`, `j613 wifi add`, P_HV_WIFI 0/1/3/4) | `hv_j613_wifi.c` (`wifi=` switch, files from the ESP), selection/NVRAM/networks check in `wlan_files.c` | ported, tested (C vs `tools/j613/wifi_fw.py`/`wifi_net.py` on shared fixtures: `tests/test_j613_standalone_wifi.py`; `wlan_files_test`; background join in `tests/c/test_brcm_msgbuf.c`). See "Wi-Fi" below |
 | `HV.map_essential` PMGR/other tracers; `HV.start` disabling the other iodevs | — | **missing**: pass-through, as on J313 standalone |
 | `--wdt-cpu` | — | not ported (opt-in, off in assisted mode too) |
 | Host-only: hv.log, browser FB viewer, telemetry, SIGINT snapshot, `hv.run_shell` | — | assisted only (no host) |
@@ -94,7 +94,8 @@ Status values:
 - **With `standalone=on`:** Windows starts without the Hackintosh.
   - The display is the panel mirror (`screen=on`).
   - The trackpad works if its firmware is on the ESP.
-  - Windows has no Wi-Fi and the clock reads 2019-01.
+  - Windows has Wi-Fi only with `wifi=on` (or `boot`) and the Wi-Fi files on the ESP
+    ("Wi-Fi" below). The clock reads 2019-01.
   - There is no hv.log. Guest UART output goes to the physical UART.
   - Once hv_start runs there is no proxy fallback. A hypervisor crash reboots
     the Air, which then runs boot.bin again and may boot-loop.
@@ -111,7 +112,7 @@ Both steps are disk/boot changes on the Air:
    `restore` undoes it. With no conf file this changes nothing visible.
 3. Only for the hardware test: copy the example to the same ESP as
    `m1n1/j613-standalone.conf` with `standalone=on`. Optionally add
-   `m1n1/tpmtfw-j613.bin`.
+   `m1n1/tpmtfw-j613.bin`, and the Wi-Fi files ("Wi-Fi" below).
 
 ## Hardware test (proposal)
 
@@ -127,6 +128,121 @@ Risk and way back:
 - Way back: hold the power button for the boot picker and start macOS. In macOS,
   either delete the conf or set `standalone=off`, or run `install-esp.sh restore`.
 - The 3 s USB window still lets the Hackintosh take over when it is plugged in.
+
+## Wi-Fi
+
+Status 2026-12-03: implemented and host-tested; never run on hardware (Wi-Fi has not run in
+the assisted path either yet: EXP-059/060 pending). Off unless the conf says `wifi=`.
+
+### What m1n1 does
+
+`wifi=off|probe|boot|on` in `m1n1/j613-standalone.conf` (default `off`):
+
+| value | what runs | Windows |
+|---|---|---|
+| `off` | nothing | no Wi-Fi adapter |
+| `probe` | PCIe link, chip id, OTP (`j613 wifi probe`) | no adapter |
+| `boot` | + firmware boot and dongle init (`j613 wifi boot`) | virtio-net adapter, no network |
+| `on` | + the saved networks: scan, join the strongest, reconnect (`j613 wifi add`) | adapter, link up once joined |
+
+The steps are `run_uefi.py`'s Wi-Fi block, in C (`m1n1_windows/src/hv_j613_wifi.c`):
+
+1. VALIDATE (NVMe up, the same ESP as the conf): reads `m1n1/wifi/firmware.cpio` and, for
+   `on`, `m1n1/wifi/networks.bin`. All ESP reads happen
+   here, long before `hv_start`. A missing file is logged; it never stops the launch.
+2. READY (before `hv_start`, after the other switches): `wlan_probe` → firmware choice from
+   the chip revision, the OTP and the ADT antenna, exactly as `tools/j613/wifi_fw.py`
+   `select()` (`wlan_fw_select`, `wlan_files.c`) → NVRAM conversion as `nvram_blob()` with
+   the ADT MAC → `wlan_boot` with the ADT calibration blob → `wlan_set_networks` →
+   `wlan_connect_start`.
+3. The join runs from `wlan_poll` while Windows boots: assisted mode waits up to ~2 min for
+   the first round, standalone does not (Windows sees the cable plugged in once joined).
+   Reconnects work as in assisted mode (`docs/J613-WIFI.md`).
+
+The 256-byte firmware random seed (assisted: `os.urandom(256)` on the Hackintosh) is
+SHA-256 in counter mode over 64 bytes from the SEP's random generator (`sep_get_random`,
+as m1n1's kboot uses for Linux), iBoot's `/chosen random-seed` and the timer
+(`wlan_seed_derive`). With fewer than 32 bytes from both sources the firmware is not
+started.
+
+Every failure is logged and leaves Windows without Wi-Fi; none stops the launch. The networks
+file is wiped from m1n1's heap once the Wi-Fi code has its copy (and on a failed launch).
+
+### The files on the ESP
+
+Next to `m1n1/j613-standalone.conf`, on the same ESP:
+
+| file | content |
+|---|---|
+| `m1n1/wifi/firmware.cpio` | newc cpio ("070701"), one member `brcm/<name>` per firmware file. `<name>` is what asahi-installer installs (`wifi_fw.Collection.files()`): `brcmfmac<chip><stepping>-pcie.apple,<board>[-<module>[-<vendor>[-<version>]]][-<antenna>].<bin\|txt\|clm_blob\|txcap_blob\|sig>`. Only chip 4388 and board `apple,dnieper`, every stepping/module/antenna (m1n1 chooses at boot). NVRAM `.txt` is already processed (asahi-installer `process_nvram`). At most 64 MiB. |
+| `m1n1/wifi/networks.bin` | `struct wlan_nets` (`wlan.h`), the bytes `wifi_net.pack_wlan_nets()` gives `P_HV_WIFI` stage 3: exactly 1128 bytes, little-endian. `u32 magic "WNTS"` (0x53544e57), `u32 count` (≤ 8), then 8 × 140-byte `struct wlan_net`: `u32 magic "WNET"` (0x54454e57), `u32 ssid_len` (1..32), `u8 ssid[32]`, `u8 pmk[32]` (WPA2 PMK, PBKDF2-SHA1(password, SSID, 4096)), `u32 pass_len` (0..63; 0 = the network was saved as a 64-hex-digit key), `char pass[64]`. Unused entries are zero. |
+
+m1n1 does not look for Wi-Fi firmware in the stub's `vendorfw/firmware.cpio`: whether this
+Air's copy has the 4388 files is not known, and `networks.bin` has to be copied anyway.
+
+**`networks.bin` holds the Wi-Fi passwords in plain text** (as `firmware/wifi-net` does on
+the Hackintosh). Anything that can read the stub ESP can read them: macOS as admin, any OS
+booted on the Air, and Windows as administrator (the ESP is on the SSD Windows uses, without a
+drive letter until someone assigns one). m1n1 never prints them (only network names).
+
+### Making the files (Hackintosh) and copying them (macOS on the Air)
+
+Copying to the ESP is a change on the Air's disk: owner's yes first (CLAUDE.md).
+
+1. Hackintosh, once the Wi-Fi firmware and networks are set up as for assisted Wi-Fi
+   (`j613 wififw`, `j613 wifi add "<network>"`):
+
+   ```
+   j613 standalone-esp-files
+   ```
+
+   It writes a new folder `~/Desktop/j613-esp-wifi-<date>/` with `m1n1/wifi/firmware.cpio`
+   and `m1n1/wifi/networks.bin` (mode 0600), and prints the network names and which `wifi=`
+   to set. It only writes into that new folder (an existing, non-empty folder is refused);
+   it never touches a disk. `j613 standalone-esp-files <folder>` picks the folder. Firmware
+   only: `python3 tools/j613/standalone_esp.py <folder> --no-networks`.
+2. Put the folder on a USB stick (or AirDrop it). Not through iCloud or mail: the passwords
+   are inside.
+3. macOS on the Air, Terminal (the stick shows up as `/Volumes/<stick>`):
+
+   ```
+   diskutil list
+   ```
+
+   The stub's ESP is the small `EFI` partition ("EFI - ..." from the Asahi installer) on
+   the internal disk that holds `m1n1/boot.bin` and `m1n1/j613-standalone.conf`. Then, with
+   its identifier (e.g. `disk0s5`) and the mount point `diskutil` prints:
+
+   ```
+   sudo diskutil mount disk0s5
+   ESP="/Volumes/EFI - WINDO"            # what diskutil printed
+   ls "$ESP/m1n1/boot.bin" "$ESP/m1n1/j613-standalone.conf"   # both must be there
+   df -h "$ESP"                          # room for firmware.cpio
+   sudo mkdir -p "$ESP/m1n1/wifi"
+   sudo cp /Volumes/<stick>/j613-esp-wifi-*/m1n1/wifi/* "$ESP/m1n1/wifi/"
+   sudo nano "$ESP/m1n1/j613-standalone.conf"   # wifi=on (or wifi=boot without networks)
+   sudo diskutil unmount "$ESP"
+   ```
+
+   Then delete the folder from the stick and the Desktop.
+
+Afterwards: a changed network or password means making the files again and copying
+`networks.bin` again; a macOS update that changes the Wi-Fi firmware means copying
+`firmware.cpio` again. `wifi=off` in the conf turns all of it off without deleting anything.
+
+### Log lines (physical UART / ESP log; no hv.log without the Hackintosh)
+
+| line | meaning |
+|---|---|
+| `Standalone J613: Wi-Fi: wifi=on, firmware from m1n1/wifi/firmware.cpio (N bytes)` | VALIDATE read the firmware |
+| `... no m1n1/wifi/networks.bin: no network to join` | `wifi=on` without the networks file |
+| `... probe OK: chip 4388 rev R, OTP module=... vendor=... version=...` | stage 0 |
+| `... antenna X0, MAC from the ADT, calibration N bytes` | the ADT inputs of the selection |
+| `... bin: brcmfmac4388c0-pcie.apple,dnieper.bin (N bytes)` (one per kind) | what `wifi_fw.select()` would pick |
+| `... firmware random seed from 64 SEP bytes and 64 ADT random-seed bytes` | seed sources |
+| `... firmware boot + dongle init OK (...)` | stage 1 done; Windows gets the adapter |
+| `... joining the strongest of N saved network(s) while Windows starts` | background join started |
+| `wlan: ...` | the same lines as assisted mode (`docs/J613-WIFI.md`) |
 
 ## Known issues found on the way (not fixed here)
 
