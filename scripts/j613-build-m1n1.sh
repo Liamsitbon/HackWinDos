@@ -9,6 +9,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
 NAME=${1:-local-$(date +%H%M)}
+# The watcher skips j613-wifi-fw-*, j613-report-<time> and j613-probe-<time> tarballs, and
+# a "/" would write outside ~/Downloads: such a name would never run.
+case "$NAME" in
+    */*|wifi-fw-*|report-[0-9]*|probe-[0-9]*|"") die "pick another build name than '$NAME' (the watcher would skip it)" ;;
+esac
 DIST=dist/j613/debug-uart
 [ -f "$DIST/J613_EFI.fd" ] && [ -f "$DIST/MANIFEST.json" ] || die "no installed build in $DIST (run one build via the watcher first)"
 

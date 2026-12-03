@@ -98,7 +98,9 @@ iBoot -> stub m1n1 (proxy) -> host `run_uefi.py` chainloads our m1n1 build
 
 | command | what |
 |---|---|
-| `j613 watch` | watcher (`scripts/j613-autorun.sh`): installs the newest `~/Downloads/j613-*.tar.gz` (checks SHA256SUMS), waits for the Air at proxy, runs it; follow mode re-queues after PSCI reset |
+| `j613 watch` | watcher (`scripts/j613-autorun.sh`): installs the newest `~/Downloads/j613-*.tar.gz` (checks SHA256SUMS; skips Wi-Fi packs, reports and probe tarballs), waits for the Air at proxy, runs it; follow mode re-queues after PSCI reset; one at a time (`runs/.watcher.pid`) |
+| `j613 go [N\|file]` | the pre-run checklist in one command (`scripts/j613-go.sh`): offers a fast-forward pull (y/N), checks the build asked for is the newest in `~/Downloads` and intact (else names the file to move, or offers to `touch` it), prints `j613 status`, offers to open the watcher in a Terminal window (y/N), then queues the run (a not-yet-installed build is left to the watcher, so it never runs twice) |
+| `j613 help` | every command, generated from the `#:` lines on the case arms of `scripts/j613` |
 | `j613 again` | request a re-run of the current build (`touch runs/.go`) |
 | `j613 log` | MTP/DockChannel/RTKit lines from `hv.log` |
 | `j613 hv` | last 60 lines of `hv.log` |

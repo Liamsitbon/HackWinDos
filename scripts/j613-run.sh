@@ -37,8 +37,8 @@ PY="$ROOT/proxyenv/bin/python"
 
 # --- 1. build -----------------------------------------------------------------
 if [ -z "$TARBALL" ]; then
-    # builds only, not the Wi-Fi firmware pack (j613-wifi-fw-*.tar.gz) that also lands there
-    TARBALL=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v '/j613-wifi-fw-' | head -n 1)
+    # builds only, not the Wi-Fi firmware pack, a report or a probe (j613-autorun.sh)
+    TARBALL=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v -E '/j613-(wifi-fw-|(report|probe)-[0-9]{8}-[0-9]{6})' | head -n 1)
 fi
 if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
     # Hash and unpack one private copy: the file in ~/Downloads may still be growing

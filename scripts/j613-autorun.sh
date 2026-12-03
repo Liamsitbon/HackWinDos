@@ -24,20 +24,49 @@ notify() {
     say "$1" >/dev/null 2>&1 &
 }
 
-# Builds only: the Wi-Fi firmware pack (j613-wifi-fw-*.tar.gz, `j613 wififw`) also lands in
-# ~/Downloads and matches j613-*.tar.gz, but it is not a build.
-newest_build() { ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v '/j613-wifi-fw-' | head -n 1; }
+# Builds only: the Wi-Fi firmware pack (j613-wifi-fw-*.tar.gz, `j613 wififw`), a `j613
+# collect` report (j613-report-<time>.tar.gz) and the Air's scripts/j613-probe.sh output
+# (j613-probe-<time>.tar.gz, AirDropped) also land in ~/Downloads and match
+# j613-*.tar.gz, but they are not builds. The same filter is in scripts/j613 (status, go),
+# j613-run.sh, j613-doctor.sh and j613-go.sh.
+newest_build() { ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v -E '/j613-(wifi-fw-|(report|probe)-[0-9]{8}-[0-9]{6})' | head -n 1; }
 # A tarball that is still being written (j613 build, curl, a browser) changes size;
 # hashing and installing it half-written would install, then reinstall, the build.
 settled() { s1=$(wc -c < "$1" 2>/dev/null); sleep "${J613_TEST_SETTLE:-2}"; [ -n "$s1" ] && [ "$s1" = "$(wc -c < "$1" 2>/dev/null)" ]; }
 newest_run() { ls -td runs/2*/ 2>/dev/null | head -n 1 | tr -d '\n'; }
+
+# One watcher at a time (runs/.watcher.pid): a second one (`j613 watch` typed in a second
+# window) would start j613-run.sh for the same build, and each j613-run.sh stops the other
+# one's runner (pkill run_uefi.py) in the middle of the boot.
+LOCK=runs/.watcher.pid
+take_lock() { ( set -C; echo $$ > "$LOCK" ) 2>/dev/null; }
+if ! take_lock; then
+    P=$(cat "$LOCK" 2>/dev/null)
+    if [ -n "$P" ] && [ "$P" != $$ ] && kill -0 "$P" 2>/dev/null &&
+       ps -p "$P" -o command= 2>/dev/null | grep -q j613-autorun; then
+        echo "another watcher is already running (pid $P): use its window (Ctrl-C there stops it)"
+        exit 1
+    fi
+    rm -f "$LOCK"   # left behind by a watcher that was killed (or a reboot)
+    take_lock || { echo "cannot write $ROOT/$LOCK"; exit 1; }
+fi
+trap '[ "$(cat "$LOCK" 2>/dev/null)" = "$$" ] && rm -f "$LOCK"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 FOLLOW=${J613_FOLLOW:-1}; FOLLOW_MAX=${J613_FOLLOW_MAX:-8}; FOLLOWED=0
 echo "J613 autorun: watching ~/Downloads/j613-*.tar.gz and runs/.go (Ctrl-C to stop)"
 while true; do
     REASON=""; SUM=""
     B=$(newest_build)
-    if [ -n "$B" ] && settled "$B"; then
+    if [ -n "$B" ] && ! settled "$B"; then
+        # Still being written (or just deleted): neither install it nor let a re-run
+        # request (runs/.go) start j613-run.sh on it, which would unpack a half file and
+        # drop the request. runs/.go stays; look again on the next tick.
+        sleep "${J613_TEST_TICK:-5}"
+        continue
+    fi
+    if [ -n "$B" ]; then
         SUM=$(shasum -a 256 "$B" | cut -c1-64)
         if [ "$SUM" = "$(cat runs/.rejected-tarball 2>/dev/null)" ]; then
             :   # did not install (bad archive or SHA256SUMS); reported once below

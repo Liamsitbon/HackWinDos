@@ -53,8 +53,10 @@ if [ "$DRIVER" = 1 ]; then
     DRV_RUN=46279947765
     DRV_SHA=ea393780811a7f4ac5a886b47fb8805d5dd3ef3511c4f806e86708a4b0aafbb5
     TMPD=$(mktemp -d)
-    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/$DRV_RUN/AppleMtpInput-J613-ARM64-Debug.zip"
-    unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x"
+    # under set -e a bare failure here would end the script with only curl's one-liner
+    curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/$DRV_RUN/AppleMtpInput-J613-ARM64-Debug.zip" ||
+        die "driver download failed (CI run $DRV_RUN; artifacts expire after 90 days); boot files untouched: run again later, or with --no-driver"
+    unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x" || die "driver download is not a zip (CI run $DRV_RUN)"
     SYS=$(find "$TMPD/x" -name AppleMtpInput.sys | head -1)
     [ -n "$SYS" ] || die "driver download failed"
     echo "$DRV_SHA  $SYS" | shasum -a 256 -c - >/dev/null || die "driver checksum mismatch"
