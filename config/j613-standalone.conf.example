@@ -23,3 +23,8 @@ screen_rows=0
 battery=off
 kbdlight=off
 usb_reset=off
+
+# m1n1's log without a host: m1n1/j613-standalone.log on this ESP (at most
+# 256 KiB, overwritten each boot), written after a failed check or before the
+# proxy fallback, and once right before Windows starts. off = never write.
+log=esp

@@ -80,7 +80,8 @@ Status values:
 | Built-in Wi-Fi (`j613 wifi …`) | — | **missing**: another agent's area; it would also need the Wi-Fi firmware and the network on the ESP |
 | `HV.map_essential` PMGR/other tracers; `HV.start` disabling the other iodevs | — | **missing**: pass-through, as on J313 standalone |
 | `--wdt-cpu` | — | not ported (opt-in, off in assisted mode too) |
-| Host-only: hv.log, browser FB viewer, telemetry, SIGINT snapshot, `hv.run_shell` | — | assisted only (no host) |
+| Host-only: hv.log | `hv_j613_log.c`: RAM ring + `m1n1/j613-standalone.log` on the ESP (see "Reading the log") | ported, tested (`hv_j613_logring_test`, `tests/rust_esp_log`) |
+| Host-only: browser FB viewer, telemetry, SIGINT snapshot, `hv.run_shell` | — | assisted only (no host) |
 
 ## What boot.bin does on hardware
 
@@ -89,15 +90,124 @@ Status values:
   - The log says "Standalone J613: …".
   - NVMe is initialized and shut down again.
   - Then "Running proxy...".
+  - With a conf that says `standalone=off` (and `log=esp`, the default),
+    m1n1 first writes `m1n1/j613-standalone.log` on that ESP. Without a conf
+    nothing is written.
   
   The Hackintosh workflow is the same as today.
 - **With `standalone=on`:** Windows starts without the Hackintosh.
   - The display is the panel mirror (`screen=on`).
   - The trackpad works if its firmware is on the ESP.
   - Windows has no Wi-Fi and the clock reads 2019-01.
-  - There is no hv.log. Guest UART output goes to the physical UART.
+  - There is no hv.log. `m1n1/j613-standalone.log` on the ESP holds m1n1's
+    log up to the moment Windows starts (see "Reading the log"). Guest UART
+    output goes to the physical UART.
   - Once hv_start runs there is no proxy fallback. A hypervisor crash reboots
     the Air, which then runs boot.bin again and may boot-loop.
+
+## Reading the log (no host)
+
+m1n1 keeps its own console output and writes it to the stub ESP, so a failed
+standalone boot leaves something to read.
+
+What is written:
+
+- File: `m1n1/j613-standalone.log` on the ESP that holds
+  `m1n1/j613-standalone.conf`. No other file is written, and the `m1n1`
+  folder is never created.
+- Size: at most 256 KiB. The file is overwritten on each boot, with the
+  newest output kept.
+- A write is refused, and the file left as it was, in three cases:
+  - the volume is marked dirty, for example macOS did not unmount it cleanly;
+  - the write would leave less than 1 MiB free;
+  - the data is over the 256 KiB bound.
+- Switch: `log=esp` (default) or `log=off` in `j613-standalone.conf`. Without
+  a valid conf nothing is written.
+
+When it is written (`hv_autonomous_runtime_j613.c`):
+
+1. After the VALIDATE stage fails or finds `standalone=off`, before the proxy
+   fallback.
+2. After any later stage fails, before the proxy fallback. NVMe is still up
+   and the guest has not run.
+3. Once, right before `hv_start`. After that, m1n1 never writes the ESP in
+   that boot (`hv_j613_log_seal`).
+
+Why there is no later write: from `hv_start` on, Windows drives the SSD
+through the virtual NVMe (`hv_nvme.c`). That uses the same controller and
+queue as m1n1's own `nvme_read`/`nvme_write`. Windows can also mount the ESP.
+A write from the hypervisor tick would race the guest's I/O and its FAT cache,
+so there is no periodic write.
+
+The RAM ring (`hv_j613_log.c`, `hv_j613_logring.c`):
+
+- It starts at the beginning of the J613 path. It first gets the console
+  history that m1n1 still holds (the last 8 KiB), then every console line,
+  the hypervisor's included.
+- It sits in 256 KiB right below the guest RAM, when that RAM is above the
+  m1n1 heap. It also stays clear of these:
+  - the boot framebuffer;
+  - every `/chosen/memory-map` and `/chosen/carveout-memory-map` entry;
+  - the MCC carveouts.
+- Each write is cleaned to DRAM. The runtime's heap check then uses the ring
+  as its limit. If the heap ever grows into the ring, the ring stops.
+- If there is no room below the guest, the ring is on the heap, for this boot
+  only.
+
+### Does the log survive a crash after hv_start?
+
+Only if DRAM keeps its contents through the reset. **Not verified for this
+path.** What the sources show:
+
+- xnu (`pexpert/arm/pe_init.c`) keeps its panic log in RAM: iBoot's panic
+  region (`/pram` "reg", `/chosen/embedded-panic-log-size`). It expects iBoot
+  to "extract panic log from previous session crash". So on Apple Silicon at
+  least that region survives the panic reset, and iBoot reads it.
+- Nothing found says that other DRAM survives. m1n1's crash path is
+  `flush_and_reboot()` → `reboot()` (`start.S`) → `wdt_reboot()`, a watchdog
+  reset.
+- On the next boot, iBoot, the stub m1n1 and boot.bin all run before the ring
+  is read. Any of them could reuse that RAM.
+
+So the ring checks itself:
+
+- It has a magic, its size, a boot number and a check value. Only `head`
+  changes, with one aligned store.
+- The next standalone boot reads it before reformatting. If the header is
+  intact, the file gets a "previous boot N (recovered from RAM after the
+  reset)" section before this boot's output (at most 96 KiB of it, unprintable
+  bytes shown as `?`).
+- The file's second line always says `previous boot: recovered…` or
+  `previous boot: none`. That line answers the question on hardware.
+- The ring does not use iBoot's `/pram` region, because iBoot reads that
+  region after a reset and its handling of foreign data there is unknown.
+
+Boot loop: each boot rewrites the file. The file then holds the previous
+boot's crash (if DRAM survived) and the current boot up to `hv_start`.
+
+### Reading it from macOS on the Air
+
+The ESP is the stub's EFI partition, the same `diskXsY` that
+`scripts/install-esp.sh` takes. Mount it read-only, so reading cannot change
+it:
+
+```sh
+diskutil list                     # the stub's EFI partition, e.g. disk0s4
+diskutil mount readOnly disk0s4   # prints the mount point, e.g. /Volumes/EFI
+cat /Volumes/EFI/m1n1/j613-standalone.log
+diskutil unmount disk0s4
+```
+
+If the volume name differs, `diskutil info disk0s4 | grep "Mount Point"` shows
+it. If macOS reports the volume as dirty, run First Aid on it in Disk Utility
+before the next standalone boot: m1n1 does not write to a dirty volume.
+
+Things to check in the file:
+
+- `ring: RAM below the guest at 0x…` (persistent placement) or `heap, this boot
+  only`.
+- `previous boot: recovered…`: DRAM survived the reset.
+- The last lines before `entering guest`: how far the boot got.
 
 ## What installing it would need (not done; owner's yes first, CLAUDE.md)
 
@@ -121,6 +231,13 @@ Both steps are disk/boot changes on the Air:
    with the Hackintosh unplugged. Expected: Windows on the panel.
 3. Then `mtp=on`, then `trackpad=on`, one at a time (the same order as the
    SError plan).
+4. Log check, done along the way: after any run, read
+   `m1n1/j613-standalone.log` from macOS ("Reading the log").
+   - Step 1 with a conf saying `standalone=off`: the file must exist and end
+     in the proxy fallback.
+   - Step 2: it must end in `entering guest`.
+   - After a crash that rebooted the Air into another standalone boot: the
+     second line says whether DRAM kept the previous boot's ring.
 
 Risk and way back:
 - A crash after `hv_start` can boot-loop.

@@ -28,9 +28,9 @@ int main(int argc, char **argv) {
     fclose(f);
     if (!hv_j613_config_parse(text, n, &c))
         return 2;
-    printf("%d %d %d %d %u %d %d %d %u\n", c.standalone, c.mtp, c.trackpad, c.screen,
+    printf("%d %d %d %d %u %d %d %d %u %d\n", c.standalone, c.mtp, c.trackpad, c.screen,
            c.screen_rows, c.battery, c.kbdlight == HV_J613_KBDLIGHT_OFF ? -1 : (int)c.kbdlight,
-           c.usb_reset, c.unknown_keys);
+           c.usb_reset, c.unknown_keys, c.log_esp);
     return 0;
 }
 """
@@ -55,9 +55,10 @@ def run(parser, path):
 def test_example_is_valid_and_off(parser):
     res = run(parser, EXAMPLE)
     assert res.returncode == 0
-    standalone, mtp, trackpad, screen, rows, battery, kbd, usb, unknown = map(int, res.stdout.split())
-    assert (standalone, mtp, trackpad, screen, rows, battery, kbd, usb, unknown) == \
-        (0, 1, 1, 1, 0, 0, -1, 0, 0)
+    standalone, mtp, trackpad, screen, rows, battery, kbd, usb, unknown, log = \
+        map(int, res.stdout.split())
+    assert (standalone, mtp, trackpad, screen, rows, battery, kbd, usb, unknown, log) == \
+        (0, 1, 1, 1, 0, 0, -1, 0, 0, 1)
 
 
 def test_example_names_every_switch_the_parser_knows():
@@ -74,3 +75,16 @@ def test_turning_it_on_and_a_typo(parser, tmp_path):
     typo = tmp_path / "typo.conf"
     typo.write_text("standalone=on\nkbdlight=bright\n")
     assert run(parser, typo).returncode == 2  # invalid file: never launches
+
+
+def test_log_switch(parser, tmp_path):
+    """log=esp|off (hv_j613_log.c): esp by default, off turns the ESP write off, nothing else."""
+    off = tmp_path / "off.conf"
+    off.write_text(EXAMPLE.read_text().replace("log=esp", "log=off"))
+    assert run(parser, off).stdout.split()[-1] == "0"
+    default = tmp_path / "default.conf"
+    default.write_text("standalone=on\n")
+    assert run(parser, default).stdout.split()[-1] == "1"
+    bad = tmp_path / "bad.conf"
+    bad.write_text("log=on\n")
+    assert run(parser, bad).returncode == 2
