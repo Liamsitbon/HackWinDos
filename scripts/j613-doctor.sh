@@ -19,7 +19,7 @@ if pgrep -f j613-autorun.sh >/dev/null 2>&1; then ok "watcher running"
 else fail "watcher not running (nothing starts the next build)" "j613 watch   (in its own terminal window)"; fi
 
 # --- newest build --------------------------------------------------------------
-B=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v '/j613-wifi-fw-' | head -n 1)
+B=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v -E '/j613-(wifi-fw-|(report|probe)-[0-9]{8}-[0-9]{6})' | head -n 1)
 if [ -z "$B" ]; then
     fail "no build in ~/Downloads (j613-*.tar.gz)" "j613 build <name>   (or download the build tarball)"
 else

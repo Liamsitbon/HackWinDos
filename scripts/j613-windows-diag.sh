@@ -97,7 +97,7 @@ if { [ "$REPAIR" = 1 ] && ! staged_is_current; } || [ ! -f "$W/AppleInputDiag.ex
     TMPD=$(mktemp -d)
     curl -fsSL -o "$TMPD/drv.zip" "https://nightly.link/tttttianqiu-maker/windows-on-m1/actions/runs/$DRV_RUN/AppleMtpInput-J613-ARM64-Debug.zip" ||
         die "driver download failed"
-    unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x"
+    unzip -q -o "$TMPD/drv.zip" -d "$TMPD/x" || die "driver download is not a zip (CI run $DRV_RUN)"
     PKG=$(dirname "$(find "$TMPD/x" -path '*AppleMtpInput/AppleMtpInput.sys' | head -1)")
     [ -f "$PKG/AppleMtpInput.inf" ] && ls "$PKG"/*.cat >/dev/null 2>&1 || die "driver package incomplete"
     echo "$DRV_SHA  $PKG/AppleMtpInput.sys" | shasum -a 256 -c - >/dev/null ||
