@@ -1,10 +1,19 @@
+import hashlib
 import json
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from tools.artifact_manifest import ManifestError, create_manifest, verify_manifest
+from tools.artifact_manifest import (
+    GUEST_CONTRACTS,
+    J313_GUEST_CONTRACT,
+    J613_GUEST_CONTRACT,
+    ManifestError,
+    create_manifest,
+    verify_manifest,
+)
 
 
 class ArtifactManifestTests(unittest.TestCase):
@@ -135,6 +144,110 @@ class ArtifactManifestTests(unittest.TestCase):
             path.write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ManifestError, "guest contract mismatch"):
                 verify_manifest(path, expected_profile="release")
+
+    @staticmethod
+    def git_repo(root):
+        subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(["git", "-C", root, "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", root, "config", "user.name", "Test"], check=True)
+
+    def test_j613_manifest_describes_the_j613_contract(self):
+        # BOARD=j613 builds used to be recorded as platform j313 with the J313
+        # layout hash and contract (layout_version 1, 2560x1600 framebuffer).
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.git_repo(root)
+            (root / "config").mkdir()
+            for name in ("j313-guest-layout.json", "j613-guest-layout.json"):
+                (root / "config" / name).write_bytes((repo / "config" / name).read_bytes())
+            subprocess.run(["git", "-C", root, "add", "config"], check=True)
+            subprocess.run(["git", "-C", root, "commit", "-qm", "source"], check=True)
+            artifacts = root / "dist"
+            artifacts.mkdir()
+            (artifacts / "boot.bin").write_bytes(b"boot")
+            (artifacts / "J613_EFI.fd").write_bytes(b"mu")
+            path = create_manifest(
+                root, artifacts, "debug", "virtual", "uart", ["boot.bin", "J613_EFI.fd"],
+                compiler="clang", platform="j613",
+            )
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["platform"], "j613")
+            self.assertEqual(data["guest_contract"], J613_GUEST_CONTRACT)
+            self.assertEqual(data["guest_contract"]["layout_version"], "0x613")
+            self.assertEqual(data["guest_contract"]["virtual_fb_height"], 1664)
+            self.assertEqual(
+                data["guest_layout_sha256"],
+                hashlib.sha256((repo / "config" / "j613-guest-layout.json").read_bytes()).hexdigest(),
+            )
+            self.assertEqual(data["artifacts"]["J613_EFI.fd"]["role"], "guest-firmware")
+            verify_manifest(path, expected_profile="debug", expected_platform="j613")
+            verify_manifest(path, expected_roles={"J613_EFI.fd": "guest-firmware"})
+            with self.assertRaisesRegex(ManifestError, "platform mismatch"):
+                verify_manifest(path, expected_platform="j313")
+
+            # A J613 manifest carrying the J313 contract is rejected.
+            data["guest_contract"] = J313_GUEST_CONTRACT
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ManifestError, "guest contract mismatch"):
+                verify_manifest(path)
+
+            # The default stays J313 and still describes J313.
+            data = json.loads(
+                create_manifest(
+                    root, artifacts, "debug", "virtual", "uart", ["boot.bin"], compiler="clang"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(data["platform"], "j313")
+            self.assertEqual(data["guest_contract"], J313_GUEST_CONTRACT)
+
+            # A J313-shaped layout under the J613 name is not a J613 layout.
+            (root / "config" / "j613-guest-layout.json").write_bytes(
+                (repo / "config" / "j313-guest-layout.json").read_bytes()
+            )
+            with self.assertRaisesRegex(ManifestError, "J613 release contract"):
+                create_manifest(
+                    root, artifacts, "debug", "virtual", "uart", ["boot.bin"],
+                    compiler="clang", platform="j613", allow_dirty=True,
+                )
+            with self.assertRaisesRegex(ManifestError, "unsupported platform"):
+                create_manifest(
+                    root, artifacts, "debug", "virtual", "uart", ["boot.bin"],
+                    compiler="clang", platform="j999", allow_dirty=True,
+                )
+
+    def test_contracts_match_the_layouts_and_the_m1n1_goldens(self):
+        repo = Path(__file__).resolve().parents[1]
+        for platform, contract in GUEST_CONTRACTS.items():
+            layout = json.loads(
+                (repo / "config" / f"{platform}-guest-layout.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual({key: layout.get(key) for key in contract}, contract, platform)
+        src = repo / "m1n1_windows" / "src"
+        if not (src / "hv_launch_golden_j613.c").is_file():
+            self.skipTest("m1n1_windows submodule not checked out")
+        generated = (src / "hv_autonomous_layout_j613.generated.h").read_text(encoding="utf-8")
+        for key in ("layout_version", "phys_base", "ram_end", "virtual_fb_base",
+                    "virtual_fb_width", "virtual_fb_height", "virtual_fb_stride"):
+            match = re.search(rf"\.{key} = (0x[0-9a-f]+)u", generated)
+            self.assertIsNotNone(match, key)
+            self.assertEqual(int(match.group(1), 16), int(str(J613_GUEST_CONTRACT[key]), 0), key)
+        golden = (src / "hv_launch_golden_j613.c").read_text(encoding="utf-8")
+        header = (src / "hv_launch_golden_j613.h").read_text(encoding="utf-8")
+        base = re.search(r"HV_J613_GUEST_RAM_BASE\s+(0x[0-9a-fA-F]+)ULL", header)
+        self.assertEqual(int(base.group(1), 16), int(J613_GUEST_CONTRACT["phys_base"], 16))
+        size_max = re.search(r"HV_J613_GUEST_RAM_SIZE_MAX\s+(0x[0-9a-fA-F]+)ULL", header)
+        self.assertEqual(
+            int(base.group(1), 16) + int(size_max.group(1), 16),
+            int(J613_GUEST_CONTRACT["ram_end"], 16),
+        )
+        for field, key in (("display_base", "virtual_fb_base"),
+                           ("display_width", "virtual_fb_width"),
+                           ("display_height", "virtual_fb_height"),
+                           ("display_stride", "virtual_fb_stride")):
+            match = re.search(rf"\.{field} = (0x[0-9a-fA-F]+|\d+)", golden)
+            self.assertIsNotNone(match, field)
+            self.assertEqual(int(match.group(1), 0), int(str(J613_GUEST_CONTRACT[key]), 0), field)
 
     def test_create_rejects_dirty_tracked_source(self):
         with tempfile.TemporaryDirectory() as directory:

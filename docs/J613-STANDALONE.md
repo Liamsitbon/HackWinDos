@@ -37,6 +37,8 @@ falls back to "Running proxy..." exactly as today:
    8. Builds the J613 launch-contract golden and preflights PRE_HV_INIT.
    
    Any failure here runs `nvme_shutdown` and goes to the proxy fallback.
+   A failure in a later stage, once `hv_init` has run, reboots instead
+   (see Known issues).
 4. PLATFORM → DECOMPRESS (xz Mu FD, CRC) → BOOT_DATA → STAGE2 → PCI_NVME →
    XHCI → VUART (POST_HV_INIT) → READY (switches, POST_MAPS) → ENTERED
    (PRE_GUEST, `hv_start`).
@@ -128,14 +130,23 @@ Risk and way back:
   either delete the conf or set `standalone=off`, or run `install-esp.sh restore`.
 - The 3 s USB window still lets the Hackintosh take over when it is plugged in.
 
-## Known issues found on the way (not fixed here)
+## Known issues found on the way (fixed)
 
-- `rust/src/adt.rs` accessors ignore their `dt` argument and use the global ADT.
-  So the J313 runtime's `adt_setprop(guest_adt, …)` edits the host ADT, not the
-  guest copy. J613 uses `hv_adt_edit.c` instead.
-- The J313 runtime names "Kernel_mach__header". The real ADT property is
-  "Kernel-mach_header" (proxyclient maps `_`→`-`, `--`→`_`).
-- `tools/artifact_manifest.py` still describes only the J313 guest contract
-  (layout_version 1).
-- If a stage after VALIDATE fails, the fallback proxy starts with `hv_init` and
-  NVMe already done. This is the same as the J313 runtime.
+- `rust/src/adt.rs` accessors ignored their `dt` argument and used the global
+  ADT, so the J313 runtime's `adt_setprop(guest_adt, …)` edited the host ADT.
+  They now work on the tree they are given (host test `adt_rust_test`, two
+  distinct ADT blobs). `adt_setprop` still only overwrites a property of the
+  same size; J613 keeps `hv_adt_edit.c` because it adds, grows and deletes.
+- The J313 runtime named "Kernel_mach__header" (proxyclient's attribute
+  spelling). The ADT property is "Kernel-mach_header" (`HV_ADT_PROP_KERNEL_HEADER`,
+  host test `hv_guest_memory_map_test`).
+- `tools/artifact_manifest.py` described only the J313 guest contract. It now
+  has the J613 contract (layout 0x613, `config/j613-guest-layout.json`, checked
+  against `hv_launch_golden_j613`); `build-standalone.sh` passes `--board`.
+- A stage failure after VALIDATE fell back to the proxy with `hv_init` and NVMe
+  still up. Now `nvme_shutdown` runs, and after `hv_init` the runtime reboots
+  instead (there is no inverse of `hv_init` upstream; hv_init starts the secondaries, which
+  spin in m1n1 code that a chainload would overwrite).
+  After the reboot the 3 s USB window lets an attached host take the proxy.
+  A deterministic failure after `hv_init` with no host attached will reboot in
+  a loop; the way back above applies.

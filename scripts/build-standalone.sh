@@ -224,7 +224,7 @@ python3 tools/pack_boot.py --stage0-m1n1 dist/$BOARD/$ARTIFACT_PROFILE/m1n1-stag
 PYTHONPATH=. python3 -c 'from pathlib import Path; from bootstrap_image import parse_bootstrap; from standalone_image import parse_image; outer, inner = parse_bootstrap(Path("dist/$BOARD/$ARTIFACT_PROFILE/boot.bin").read_bytes()); nested, firmware = parse_image(inner); assert outer.flags == nested.flags; print("validated outer parse_bootstrap and nested parse_image")'
 copy m1n1.macho and $FD_OUT to dist/$BOARD/$ARTIFACT_PROFILE
 write dist/$BOARD/$ARTIFACT_PROFILE/SHA256SUMS and dist/$BOARD/$ARTIFACT_PROFILE/MANIFEST.json
-python3 tools/artifact_manifest.py create ${MANIFEST_DIRTY:+--allow-dirty }--root <repository-root> --directory dist/$BOARD/$ARTIFACT_PROFILE --profile $PROFILE
+python3 tools/artifact_manifest.py create ${MANIFEST_DIRTY:+--allow-dirty }--board $BOARD --root <repository-root> --directory dist/$BOARD/$ARTIFACT_PROFILE --profile $PROFILE
 publish complete profile atomically to dist/$BOARD/$ARTIFACT_PROFILE
 EOF
     exit 0
@@ -359,7 +359,7 @@ fi
         shasum -a 256 boot.bin m1n1-stage0.bin m1n1-stage1.bin m1n1.macho $FD_OUT >SHA256SUMS
     fi
 )
-python3 "$ROOT/tools/artifact_manifest.py" create $MANIFEST_DIRTY \
+python3 "$ROOT/tools/artifact_manifest.py" create $MANIFEST_DIRTY --board "$BOARD" \
     --root "$ROOT" --directory "$DIST" --profile "$PROFILE" \
     --display "$DISPLAY" --debug "$DEBUG" --compiler "$M1N1_COMPILER" \
     boot.bin m1n1-stage0.bin m1n1-stage1.bin m1n1.macho $FD_OUT
