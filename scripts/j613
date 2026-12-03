@@ -14,6 +14,8 @@
 #   j613 usb hotplug [on|watch|off]  experimental: plug/unplug USB devices while Windows runs
 #   j613 battery on|off  experimental battery % in Windows (m1n1 reads the SMC)
 #   j613 kbdlight on|off  experimental keyboard backlight (Fn+F5 darker, Fn+F6 brighter)
+#   j613 lid on|poll|off  experimental lid switch + power button in Windows (m1n1 reads the SMC;
+#                set Windows' lid action to "Do nothing": docs/J613-LID.md)
 #   j613 clock off|on|YYYY-MM-DD  Windows clock: off = the old 2019/2024 clock (gets past
 #                "password has expired"), on = real time (default), a date = start there
 #   j613 wifi probe|boot|off  built-in Wi-Fi test: probe = PCIe link, chip, OTP; boot = + firmware
@@ -77,6 +79,17 @@ case "${1:-help}" in
                off) rm -f firmware/battery; echo "Windows battery off" ;;
                *)   [ -e firmware/battery ] && echo "battery: on" || echo "battery: off" ;;
            esac ;;
+    lid)   mkdir -p firmware
+           case "${2:-}" in
+               on)   echo on > firmware/lid
+                     echo "lid switch + power button ON for the next runs (experimental, SMC events)"
+                     echo "in Windows set the lid action to Do nothing (docs/J613-LID.md); after a run: j613 input" ;;
+               poll) echo poll > firmware/lid
+                     echo "lid switch + power button POLL for the next runs (SMC read every 2 s, no events)" ;;
+               off)  rm -f firmware/lid; echo "lid switch + power button off" ;;
+               "")   [ -e firmware/lid ] && echo "lid: $(cat firmware/lid)" || echo "lid: off" ;;
+               *)    echo "j613 lid on|poll|off"; exit 1 ;;
+           esac ;;
     wifi)  mkdir -p firmware
            PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3
            case "${2:-}" in
@@ -138,6 +151,7 @@ except ValueError as e: sys.exit(str(e))' "$2"; } || exit 1
            [ -e firmware/usb-hotplug ] && echo "USB hotplug: $(cat firmware/usb-hotplug) (experimental)" || echo "USB hotplug: off"
            [ -e firmware/battery ] && echo "battery    : on (experimental)" || echo "battery    : off"
            [ -e firmware/kbdlight ] && echo "kbdlight   : on (experimental)" || echo "kbdlight   : off"
+           [ -e firmware/lid ] && echo "lid        : $(cat firmware/lid) (experimental)" || echo "lid        : off"
            [ -e firmware/clock ] && echo "clock      : $(cat firmware/clock) (j613 clock on = real time)" || echo "clock      : real time"
            if [ -e firmware/wifi-boot ]; then echo "Wi-Fi      : boot (experimental)"
            elif [ -e firmware/wifi-probe ]; then echo "Wi-Fi      : probe (experimental)"; else echo "Wi-Fi      : off"; fi

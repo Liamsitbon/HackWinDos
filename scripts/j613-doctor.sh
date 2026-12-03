@@ -62,10 +62,17 @@ SW=""
 [ -e firmware/usb-reset ] && SW="$SW usb=reset"
 [ -e firmware/battery ] && SW="$SW battery=on"
 [ -e firmware/kbdlight ] && SW="$SW kbdlight=$(cat firmware/kbdlight 2>/dev/null)"
+[ -e firmware/lid ] && SW="$SW lid=$(cat firmware/lid 2>/dev/null)"
 [ -e firmware/clock ] && SW="$SW clock=$(cat firmware/clock 2>/dev/null)"
 if [ -e firmware/wifi-boot ]; then SW="$SW wifi=boot"; elif [ -e firmware/wifi-probe ]; then SW="$SW wifi=probe"; fi
 [ -e firmware/wifi-boot ] && [ -e firmware/wifi-probe ] &&
     fail "both Wi-Fi switches set (wifi-boot and wifi-probe)" "j613 wifi boot   (or: j613 wifi probe)"
+if [ -e firmware/lid ]; then
+    case "$(cat firmware/lid 2>/dev/null)" in
+        on|poll|"") ;;
+        *) fail "firmware/lid is not on or poll" "j613 lid on   (or: j613 lid off)" ;;
+    esac
+fi
 if [ -e firmware/kbdlight ]; then
     case "$(cat firmware/kbdlight 2>/dev/null)" in
         [0-8]) ;;
