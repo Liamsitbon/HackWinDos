@@ -76,3 +76,23 @@ ACKs, cancellation, sequence wrap, remote errors, every flags byte, insufficient
 response capacity, short/oversized firmware fields, immutable input and randomized
 archives under ASan/UBSan; both cores compile as Windows ARM64 COFF. These components
 still need an actual transport/power/IRQ/DART adapter and Windows HID publication.
+
+## J413 resource and receive hardening
+
+The recorded ADT, T8112 device tree and upstream named `data` resource
+identify the FIFO data bank at `0x24eb34000`, with byte capacity `0x800`.
+The current Mu `APPL0008` table exposes the legacy bank and the IRQ bank
+only. PrepareHardware now declines that resource list before mapping
+anything. A separate firmware change must expose the verified data bank
+and qualify interrupt acknowledgement and MTP firmware ownership before
+this package is suitable for runtime testing.
+
+The passive receive callback serializes access to the stream. It processes
+up to one FIFO capacity per invocation, reschedules at the budget boundary,
+and leaves a latched framing fault untouched. Power-down closes the queue
+gate before flushing and deleting VHF handles. The host regression uses the
+actual callbacks with stubbed MMIO and WDF objects. This measures software
+behavior. Real keyboard and trackpad reporting remain unverified.
+
+[Asahi T8112 device tree](https://github.com/AsahiLinux/linux/blob/asahi/arch/arm64/boot/dts/apple/t8112.dtsi)
+[KMDF work item requeue semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfworkitem/nf-wdfworkitem-wdfworkitemenqueue)

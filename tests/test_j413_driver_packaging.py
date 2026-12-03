@@ -24,10 +24,11 @@ class DriverPackagingTests(unittest.TestCase):
         path = self.inputs/name
         path.mkdir(parents=True)
         hardware = 'APPL0008' if name == 'AppleDockChannel' else 'APPL0002'
-        (path/(name+'.inf')).write_text('[Models.NTarm64]\nDevice=Install,ACPI\\'+hardware+'\n')
+        (path/(name+'.inf')).write_text('[Manufacturer]\nVendor=Models,NTarm64\n[Models.NTarm64]\nDevice=Install,ACPI\\'+hardware+'\n')
         data = bytearray(256)
         data[:2] = b'MZ'; data[60] = 64; data[64:68] = b'PE\0\0'
         struct.pack_into('<H', data, 68, machine)
+        struct.pack_into('<HH', data, 84, 112, 2)
         struct.pack_into('<H', data, 88, 0x20b)
         struct.pack_into('<H', data, 156, subsystem)
         (path/(name+'.sys')).write_bytes(data)
@@ -54,6 +55,22 @@ class DriverPackagingTests(unittest.TestCase):
         (path/'AppleDockChannel.cat').write_bytes(b'')
         self.assertFalse(drivers.audit(self.inputs)['packages']['AppleDockChannel']['complete_binary_package'])
 
+
+    def test_arm64_model_matching_handles_utf16_and_exact_ids(self):
+        path = self.fixture()
+        inf = path / 'AppleDockChannel.inf'
+        good = inf.read_text()
+        for invalid in (
+            good.replace('ACPI\\APPL0008', 'ACPI\\APPL00080'),
+            good.replace('[Models.NTarm64]', '[Models.NTamd64]'),
+            good.replace('Vendor=Models,NTarm64', 'Vendor=Other,NTarm64'),
+            good.replace('Device=Install', '; Device=Install'),
+        ):
+            inf.write_text(invalid)
+            self.assertFalse(drivers.audit(self.inputs)['packages']['AppleDockChannel']['complete_binary_package'])
+        inf.write_bytes(good.replace('NTarm64','NTarm64.10.0...22000').encode('utf-16'))
+        self.assertTrue(drivers.audit(self.inputs)['packages']['AppleDockChannel']['complete_binary_package'])
+
     def test_complete_bytes_preserved_and_never_claim_hardware_or_all_drivers(self):
         path = self.fixture()
         report = drivers.package(self.inputs, self.output)
@@ -72,7 +89,7 @@ class DriverPackagingTests(unittest.TestCase):
     def test_actual_wrapper_cannot_publish_inf_only_sources_as_ready(self):
         # Keep both the legacy and corrected wrapper's derived ROOT isolated.
         (self.root/'scripts').mkdir(); (self.root/'tools').mkdir()
-        for file in ['scripts/package-m2-drivers.sh', 'tools/package_j413_drivers.py']:
+        for file in ['scripts/package-m2-drivers.sh', 'tools/package_j413_drivers.py', 'tools/windows_pe_arch.py']:
             shutil.copyfile(ROOT/file, self.root/file)
         for directory, name in [('apple-agx','AppleAgx'), ('apple-input','AppleInput'), ('apple-dockchannel','AppleDockChannel')]:
             path = self.root/'drivers'/directory/'windows'; path.mkdir(parents=True)

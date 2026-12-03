@@ -17,10 +17,11 @@
 
 #define DC_WIN_POOL_TAG 'CDpA' // ApDC
 
-#define DC_REG_STATUS_OFFSET   0x00u
-#define DC_REG_DATA_OFFSET     0x04u
-#define DC_REG_CONFIG_OFFSET   0x08u
-#define DC_FIFO_SIZE           0x1000u
+/* J413 translated data aperture and FIFO geometry from the measured ADT
+ * and T8112's named DockChannel data resource. */
+#define DC_J413_DATA_BASE  0x24eb34000LL
+#define DC_DATA_MIN_SIZE  0x30u
+#define DC_FIFO_SIZE      0x800u
 
 #define DC_STREAM_BUF_SIZE     0x10000u // 64 KB
 
@@ -28,6 +29,8 @@ typedef struct _DC_DEVICE_CONTEXT {
     WDFDEVICE Device;
     WDFINTERRUPT Interrupt;
     WDFSPINLOCK Lock;
+    WDFWAITLOCK ReceiveLock;
+    BOOLEAN ReceiveEnabled;
 
     // MMIO Registers
     PUCHAR BaseAddress;

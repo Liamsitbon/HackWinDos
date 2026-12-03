@@ -158,6 +158,18 @@ python tools/apfs_image.py container.img info
 python tools/apfs_image.py container.img extract 0 /docs/example.txt example.txt
 ```
 
+A whole raw GPT image can also be read directly. Select the numbered APFS
+partition and use the source logical sector size (512 by default).
+
+```text
+python tools/apfs_image.py --partition 2 --sector-size 4096 disk.img info
+python tools/apfs_image.py --partition 2 --sector-size 4096 disk.img extract 0 /docs/example.txt example.txt
+```
+
+The primary GPT header and entry-array checksums, APFS type GUID, and usable
+LBA bounds must pass before the backend sees a partition. The view limits
+reads to the selected extent. [UEFI GPT format](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html)
+
 Volume listing and checked extraction passed on an unencrypted APFS image
 created by macOS. A CPython 3.12 Windows ARM64 wheel exists, and its extension
 module was checked for the ARM64 PE machine value. Execution on Windows,

@@ -35,7 +35,7 @@ NTSTATUS DcEvtDeviceAdd(
     WDF_PNPPOWER_EVENT_CALLBACKS pnpPowerCallbacks;
     WDF_INTERRUPT_CONFIG interruptConfig;
     WDF_WORKITEM_CONFIG workItemConfig;
-    WDF_OBJECT_ATTRIBUTES workItemAttributes;
+    WDF_OBJECT_ATTRIBUTES childAttributes;
     WDFDEVICE device;
     PDC_DEVICE_CONTEXT context;
     NTSTATUS status;
@@ -59,7 +59,12 @@ NTSTATUS DcEvtDeviceAdd(
     RtlZeroMemory(context, sizeof(*context));
     context->Device = device;
 
-    status = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &context->Lock);
+    WDF_OBJECT_ATTRIBUTES_INIT(&childAttributes);
+    childAttributes.ParentObject = device;
+    status = WdfSpinLockCreate(&childAttributes, &context->Lock);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = WdfWaitLockCreate(&childAttributes, &context->ReceiveLock);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -69,9 +74,8 @@ NTSTATUS DcEvtDeviceAdd(
         return status;
 
     WDF_WORKITEM_CONFIG_INIT(&workItemConfig, DcEvtWorkItem);
-    WDF_OBJECT_ATTRIBUTES_INIT(&workItemAttributes);
-    workItemAttributes.ParentObject = device;
-    status = WdfWorkItemCreate(&workItemConfig, &workItemAttributes, &context->WorkItem);
+    workItemConfig.AutomaticSerialization = FALSE;
+    status = WdfWorkItemCreate(&workItemConfig, &childAttributes, &context->WorkItem);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -92,6 +96,7 @@ NTSTATUS DcEvtDevicePrepareHardware(
     PDC_DEVICE_CONTEXT context = DcGetDeviceContext(Device);
     ULONG count = WdfCmResourceListGetCount(ResourcesTranslated);
     ULONG index;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR dataBank = NULL;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
 
@@ -99,13 +104,15 @@ NTSTATUS DcEvtDevicePrepareHardware(
         PCM_PARTIAL_RESOURCE_DESCRIPTOR desc = WdfCmResourceListGetDescriptor(ResourcesTranslated, index);
         if (!desc)
             continue;
-        if (desc->Type == CmResourceTypeMemory && context->BaseAddress == NULL) {
-            context->BaseAddress = (PUCHAR)MmMapIoSpace(desc->u.Memory.Start, desc->u.Memory.Length, MmNonCached);
-            context->MemoryLength = desc->u.Memory.Length;
-        }
+        if (desc->Type != CmResourceTypeMemory ||
+            desc->u.Memory.Start.QuadPart != DC_J413_DATA_BASE)
+            continue;
+        if (dataBank != NULL || desc->u.Memory.Length < DC_DATA_MIN_SIZE)
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        dataBank = desc;
     }
 
-    if (context->BaseAddress == NULL)
+    if (dataBank == NULL)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
     // Prepare/Release can repeat on the same WDFDEVICE after resource changes.
@@ -114,9 +121,33 @@ NTSTATUS DcEvtDevicePrepareHardware(
         POOL_FLAG_NON_PAGED, DC_STREAM_BUF_SIZE, DC_WIN_POOL_TAG);
     if (context->StreamBuffer == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+    context->BaseAddress = (PUCHAR)MmMapIoSpace(dataBank->u.Memory.Start,
+        DC_DATA_MIN_SIZE, MmNonCached);
+    if (context->BaseAddress == NULL) {
+        ExFreePoolWithTag(context->StreamBuffer, DC_WIN_POOL_TAG);
+        context->StreamBuffer = NULL;
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    context->MemoryLength = DC_DATA_MIN_SIZE;
     (void)dchid_stream_reset(&context->Stream, context->StreamBuffer, DC_STREAM_BUF_SIZE);
 
     return STATUS_SUCCESS;
+}
+
+static void DcQueueReceive(PDC_DEVICE_CONTEXT context)
+{
+    WdfSpinLockAcquire(context->Lock);
+    if (context->ReceiveEnabled)
+        WdfWorkItemEnqueue(context->WorkItem);
+    WdfSpinLockRelease(context->Lock);
+}
+
+static void DcStopReceive(PDC_DEVICE_CONTEXT context)
+{
+    WdfSpinLockAcquire(context->Lock);
+    context->ReceiveEnabled = FALSE;
+    WdfSpinLockRelease(context->Lock);
+    WdfWorkItemFlush(context->WorkItem);
 }
 
 NTSTATUS DcEvtDeviceReleaseHardware(
@@ -127,7 +158,7 @@ NTSTATUS DcEvtDeviceReleaseHardware(
 
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
-    WdfWorkItemFlush(context->WorkItem);
+    DcStopReceive(context);
     DcVhfTeardown(context);
 
     if (context->BaseAddress != NULL) {
@@ -149,10 +180,16 @@ NTSTATUS DcEvtDeviceD0Entry(
     _In_ WDF_POWER_DEVICE_STATE PreviousState)
 {
     PDC_DEVICE_CONTEXT context = DcGetDeviceContext(Device);
+    NTSTATUS status;
     UNREFERENCED_PARAMETER(PreviousState);
 
-    // Initialize Virtual HID Framework interfaces
-    return DcVhfInitialize(context);
+    status = DcVhfInitialize(context);
+    if (NT_SUCCESS(status)) {
+        WdfSpinLockAcquire(context->Lock);
+        context->ReceiveEnabled = TRUE;
+        WdfSpinLockRelease(context->Lock);
+    }
+    return status;
 }
 
 NTSTATUS DcEvtDeviceD0Exit(
@@ -162,9 +199,7 @@ NTSTATUS DcEvtDeviceD0Exit(
     PDC_DEVICE_CONTEXT context = DcGetDeviceContext(Device);
     UNREFERENCED_PARAMETER(TargetState);
 
-    // Framework interrupts are disabled before D0Exit; drain deferred users
-    // before deleting the VHF handles they submit reports through.
-    WdfWorkItemFlush(context->WorkItem);
+    DcStopReceive(context);
     DcVhfTeardown(context);
     return STATUS_SUCCESS;
 }
@@ -186,7 +221,7 @@ VOID DcEvtInterruptDpc(
     PDC_DEVICE_CONTEXT context = DcGetDeviceContext(WdfInterruptGetDevice(Interrupt));
     UNREFERENCED_PARAMETER(AssociatedObject);
 
-    WdfWorkItemEnqueue(context->WorkItem);
+    DcQueueReceive(context);
 }
 
 VOID DcEvtWorkItem(
@@ -194,14 +229,23 @@ VOID DcEvtWorkItem(
 {
     PDC_DEVICE_CONTEXT context = DcGetDeviceContext(WdfWorkItemGetParentObject(WorkItem));
     uint8_t temp[512];
-    struct dc_result result;
+    size_t remaining = DC_FIFO_SIZE;
+    BOOLEAN enabled;
 
-    if (!context || !context->BaseAddress)
+    if (!context || !NT_SUCCESS(WdfWaitLockAcquire(context->ReceiveLock, NULL)))
         return;
+    WdfSpinLockAcquire(context->Lock);
+    enabled = context->ReceiveEnabled;
+    WdfSpinLockRelease(context->Lock);
+    if (!enabled || !context->BaseAddress || context->Stream.fault != DCHID_OK)
+        goto done;
 
-    // Drain FIFO
-    do {
-        result = dc_try_receive(&context->Io, temp, sizeof(temp), sizeof(temp));
+    while (remaining != 0) {
+        struct dc_result result;
+        result = dc_try_receive(&context->Io, temp, sizeof(temp), remaining);
+        if (result.transferred == 0)
+            break;
+        remaining -= result.transferred;
         if (result.status == DC_COMPLETE || result.status == DC_PARTIAL) {
             size_t offset = 0;
             while (offset < result.transferred) {
@@ -223,10 +267,18 @@ VOID DcEvtWorkItem(
                         context->StreamBuffer, DC_STREAM_BUF_SIZE);
                 }
 
+                if (s != DCHID_OK && s != DCHID_INCOMPLETE)
+                    goto done;
                 if (consumed == 0)
-                    break;
+                    goto done;
                 offset += consumed;
             }
         }
-    } while (result.status == DC_COMPLETE && result.transferred > 0);
+        if (result.status != DC_COMPLETE)
+            break;
+    }
+    if (remaining == 0)
+        DcQueueReceive(context);
+done:
+    WdfWaitLockRelease(context->ReceiveLock);
 }

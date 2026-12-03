@@ -4,10 +4,16 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import csv
+import re
 import shutil
-import struct
 import sys
 import tempfile
+
+if __package__:
+    from .windows_pe_arch import inspect as inspect_pe
+else:
+    from windows_pe_arch import inspect as inspect_pe
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
@@ -29,15 +35,40 @@ def sha(path):
 
 
 def arm64_native_driver(path):
+    try:
+        info = inspect_pe(path)
+    except ValueError:
+        return False
+    return (info['machine'] == 'ARM64' and info['pe_format'] == 'PE32+' and
+            info['subsystem'] == 1 and info['executable_image'])
+
+
+def inf_matches_arm64(path, hardware_id):
     data = path.read_bytes()
-    if len(data) < 64 or data[:2] != b'MZ':
+    encoding = 'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+    try:
+        lines = data.decode(encoding).splitlines()
+    except UnicodeError:
         return False
-    offset = struct.unpack_from('<I', data, 60)[0]
-    if offset < 64 or offset > len(data) - 94:
-        return False
-    pe = data[offset:offset+94]
-    return (pe[:4] == b'PE\0\0' and struct.unpack_from('<H', pe, 4)[0] == 0xaa64 and
-            struct.unpack_from('<H', pe, 24)[0] == 0x20b and struct.unpack_from('<H', pe, 92)[0] == 1)
+    sections = {}
+    section = None
+    for line in lines:
+        line = line.partition(';')[0].strip()
+        if line.startswith('[') and line.endswith(']'):
+            section = line[1:-1].upper()
+        elif section is not None and '=' in line:
+            values = next(csv.reader([line.split('=', 1)[1]], skipinitialspace=True))
+            sections.setdefault(section, []).append([value.strip().upper() for value in values])
+    for model in sections.get('MANUFACTURER', []):
+        if len(model) < 2:
+            continue
+        for decoration in model[1:]:
+            if not re.fullmatch(r'NTARM64(?:\.[\d.]*)?', decoration):
+                continue
+            for row in sections.get(f'{model[0]}.{decoration}', []):
+                if len(row) >= 2 and row[1] == 'ACPI\\' + hardware_id:
+                    return True
+    return False
 
 
 def audit(packages_root):
@@ -47,8 +78,7 @@ def audit(packages_root):
         missing = [p.name for p in files if not p.is_file()]
         problems = []
         if not missing:
-            inf = files[0].read_text(errors='replace').upper()
-            if 'NTARM64' not in inf or 'ACPI\\'+hardware_id not in inf:
+            if not inf_matches_arm64(files[0], hardware_id):
                 problems.append('INF does not target the expected ARM64 hardware ID')
             if not arm64_native_driver(files[1]):
                 problems.append('SYS is not an ARM64 PE32+ native driver')

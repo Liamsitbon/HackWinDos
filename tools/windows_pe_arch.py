@@ -53,6 +53,7 @@ def inspect(path):
     return {
         "path": str(path), "machine": name, "subsystem": subsystem,
         "pe_format": "PE32+" if magic == 0x020B else "PE32",
+        "executable_image": bool(flags & 0x0002),
         "role": role, "windows_arm64_expectation": expectation,
     }
 
