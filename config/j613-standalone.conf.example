@@ -19,6 +19,19 @@ trackpad=on
 screen=on
 screen_rows=0
 
+# Guest wall clock (`j613 clock`). on = the Air's RTC (SMC key CLKM + the PMU's
+# rtc_offset, read as Asahi Linux does); off = no clock for Mu (Windows starts
+# at 2019-01); YYYY-MM-DD or YYYY-MM-DDTHH:MM = that local start time. An RTC
+# read that fails or gives a time before 2020 or from 2100 leaves the clock out.
+clock=on
+
+# Windows keeps local time. Zone for clock=on as a POSIX TZ string (the tz
+# database line, see docs/J613-STANDALONE.md). This is W. Europe Standard Time,
+# the zone of the Windows install. Without tz= the clock is UTC.
+tz=CET-1CEST,M3.5.0,M10.5.0/3
+# Or, instead of tz=, a fixed offset in minutes east of UTC (no summer time):
+#utc_offset_minutes=60
+
 # Experimental, off as in assisted mode.
 battery=off
 kbdlight=off
