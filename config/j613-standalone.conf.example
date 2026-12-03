@@ -36,3 +36,11 @@ tz=CET-1CEST,M3.5.0,M10.5.0/3
 battery=off
 kbdlight=off
 usb_reset=off
+
+# Built-in Wi-Fi (`j613 wifi ...`, docs/J613-STANDALONE.md "Wi-Fi"):
+#   off   nothing Wi-Fi runs, Windows has no adapter
+#   probe PCIe link, chip and OTP only (log lines)
+#   boot  + firmware from m1n1/wifi/firmware.cpio: Windows gets the adapter (NetKVM)
+#   on    + joins the strongest network saved in m1n1/wifi/networks.bin
+# Make both files with `j613 standalone-esp-files` on the Hackintosh.
+wifi=off

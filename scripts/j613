@@ -24,6 +24,8 @@
 #   j613 wifi "<name>" ["<password>"]  the same (password asked when left out)
 #   j613 wifi list | forget ["<name>"]  saved networks / forget one (all without a name)
 #   j613 wifisel  which Wi-Fi firmware files the next `wifi boot` run would load
+#   j613 standalone-esp-files [folder]  the Wi-Fi files for the standalone boot (firmware +
+#                saved networks) into a new folder, laid out as on the stub ESP; copies nothing
 #   j613 status  which build the watcher runs next, and the switches
 #   j613 doctor  check everything before a run: [ok]/[FAIL], the fix under each [FAIL]
 #   j613 collect one report file on the Desktop to send to Claude (no firmware, no Wi-Fi password)
@@ -117,6 +119,10 @@ case "${1:-help}" in
                       rm -f firmware/wifi-probe; touch firmware/wifi-boot
                       echo "Wi-Fi boot + join ON for the next runs (build 51+); then: j613 input" ;;
            esac ;;
+    standalone-esp-files)
+           [ -d firmware/wifi ] || { echo "first: j613 wififw (the Wi-Fi firmware from the Air's macOS)"; exit 1; }
+           PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3
+           exec "$PY" tools/j613/standalone_esp.py "${2:-$HOME/Desktop/j613-esp-wifi-$(date +%Y%m%d-%H%M%S)}" ;;
     wifisel) [ -d firmware/wifi ] || { echo "no firmware/wifi yet: j613 wififw"; exit 1; }
            A=$(ls -t runs/adt-*.bin 2>/dev/null | head -n 1)
            PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3

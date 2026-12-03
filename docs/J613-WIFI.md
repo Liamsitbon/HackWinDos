@@ -50,6 +50,10 @@ link goes up when the Wi-Fi is associated and keyed, and its speed is the Wi-Fi 
 5. Next macOS visit: `bash /tmp/netkvm.sh --read` prints what Windows logged
    (netkvm.txt from the install job, net-snapshot.txt from every boot: adapter, IP, ping).
 
+Without the Hackintosh (standalone boot.bin): `wifi=on` in `m1n1/j613-standalone.conf` and the
+files `j613 standalone-esp-files` makes, copied to the stub ESP (`docs/J613-STANDALONE.md`
+"Wi-Fi"); there the join runs in the background while Windows boots.
+
 Switches: `j613 wifi off` (nothing Wi-Fi runs, no adapter for Windows), `j613 wifi probe`
 (PCIe + chip only), `j613 wifi boot` (firmware + init, no join), `j613 wifisel` (offline:
 which firmware files the next run picks).

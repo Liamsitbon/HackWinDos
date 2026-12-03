@@ -9,6 +9,9 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "j613"))
 import wifi_fw  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wifi_fw_fixture  # noqa: E402
+
 
 def token(words):
     return struct.pack("<I", ((~words & 0xffff) << 16) | words)
@@ -57,27 +60,7 @@ class NvramBlob(unittest.TestCase):
 class Selection(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        r = self.root = self.tmp.name
-        def put(rel, data):
-            path = os.path.join(r, rel)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f:
-                f.write(data)
-        put("j613-wifi-info.txt", b"== model\nMac15,12\n")
-        c0 = "C-4388__s-C0/"
-        put(c0 + "dnieper.trx", b"FW-C0")
-        put(c0 + "dnieper.clmb", b"CLM")
-        put(c0 + "dnieper-X0.txcb", b"TXCAP-X0")
-        put(c0 + "P-dnieper-X0_M-HRPN_V-u__m-7.5.txt", b"a=1\nboard=x0\n")
-        put(c0 + "P-dnieper-X3_M-HRPN_V-u__m-7.5.txt", b"a=1\nboard=x3\n")
-        put(c0 + "P-dnieper-X0_M-HRPN_V-m__m-1.1.txt", b"a=1\nboard=murata\n")
-        put(c0 + "P-other-X0_M-ABCD_V-u__m-1.0.txt", b"a=1\nboard=other\n")
-        put(c0 + "other.trx", b"FW-OTHER")
-        put(c0 + "perf/dnieper.trx", b"PERF")
-        put(c0 + "java_gen.trx", b"GEN")
-        c2 = "C-4388__s-C2/"
-        put(c2 + "dnieper.trx", b"FW-C2")
-        put(c2 + "P-dnieper-X0_M-HRPN_V-u__m-7.5.txt", b"a=1\nboard=c2\n")
+        self.root = wifi_fw_fixture.make_tree(self.tmp.name)  # shared with the C port's test
 
     def tearDown(self):
         self.tmp.cleanup()
