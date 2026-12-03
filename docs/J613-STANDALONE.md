@@ -76,11 +76,68 @@ Status values:
 | `j613 battery on` | `hv_battery_set_mode` | ported |
 | `j613 kbdlight on N` | `hv_kbdlight_setup` | ported |
 | `--ramdisk` | not loaded; its window is kept free (Windows boots from the SSD) | not needed |
-| `j613 clock` → `/chosen wom-wall-clock` | — | **missing**: m1n1 has no RTC reader. Asahi's rtc-macsmc needs the SMC counter plus an offset from PMU NVMEM. Without it Mu uses its default time (2019-01) |
+| `j613 clock` → `/chosen wom-wall-clock` (host clock, `tools/j613/guest_clock.py`) | `hv_j613_wall_clock_apply` (`hv_j613_rtc_hw.c`: SMC `CLKM` + PMU `rtc_offset` over SPMI) on `hv_j613_rtc.c`; `clock=`, `tz=`, `utc_offset_minutes=` | ported, tested (`hv_j613_rtc_test`, `tests/test_j613_standalone_config.py` vs guest_clock.py and the tz database, `tests/test_j613_standalone_adt.py` byte-for-byte vs run_uefi.py). See [Wall clock](#wall-clock) |
 | Built-in Wi-Fi (`j613 wifi …`) | — | **missing**: another agent's area; it would also need the Wi-Fi firmware and the network on the ESP |
 | `HV.map_essential` PMGR/other tracers; `HV.start` disabling the other iodevs | — | **missing**: pass-through, as on J313 standalone |
 | `--wdt-cpu` | — | not ported (opt-in, off in assisted mode too) |
 | Host-only: hv.log, browser FB viewer, telemetry, SIGINT snapshot, `hv.run_shell` | — | assisted only (no host) |
+
+## Wall clock
+
+Assisted mode hands Mu the Hackintosh's local time (`run_uefi.py`, `j613 clock`). The
+standalone runtime reads the Air's own RTC instead and sets the same ADT property,
+`/chosen wom-wall-clock` = `struct.pack("<QQ", local seconds since 1970, CNTPCT)`, as the
+last guest ADT edit in BOOT_DATA. Mu's `VirtualRealTimeClockLib` is unchanged.
+
+How the RTC is read (the Asahi Linux way):
+- `drivers/rtc/rtc-macsmc.c` `macsmc_rtc_get_time()`: UTC seconds =
+  `sign_extend64(CLKM + rtc_offset, 47) >> 15`. `CLKM` is a 6-byte SMC key (a 48-bit
+  counter at 32768 Hz). `rtc_offset` is a 6-byte NVMEM cell in the primary PMU.
+- SMC: 6 bytes do not fit the reply, so they come from the SMC's shared SRAM buffer
+  (`smc_read_exact`, as `drivers/mfd/macsmc.c` `apple_smc_rw_locked()`; the reply size
+  must be 6, as rtc-macsmc checks).
+- PMU: `drivers/nvmem/apple-spmi-nvmem.c` reads the cell over SPMI (Extended Register
+  Read Long above 0xff, regmap-spmi). Where the cell is comes from the device trees:
+  T8122 (Asahi `t8122.dtsi`) and T8112 (`t8112.dtsi`): SPMI controller `0x2e4714000` /
+  `0x23d714000`, PMU (stowe) at address 0xe, `rtc-offset@f900`; T8103 (`t8103.dtsi`):
+  `0x23d0d9300`, 0xf, `0xd100`. m1n1 checks this against the ADT: an `/arm-io/nub-spmi*`
+  or `spmi*` node with that MMIO base, with a child whose `reg` is the PMU address
+  (proxyclient `m1n1/hw/pmu.py`). Read-only: nothing is written to the SMC or the PMU.
+- The whole second is paired with the counter value at its start (the 1/32768 s
+  fraction is taken off CNTPCT).
+
+Settings in `m1n1/j613-standalone.conf` (strict: a bad value makes the whole file
+invalid, so boot.bin falls back to the proxy):
+
+| setting | meaning |
+|---|---|
+| `clock=on` (default; also `real`) | the RTC, in the zone below |
+| `clock=off` | no property: Mu's 2019-01 clock (as `j613 clock off`, the expired-password escape) |
+| `clock=YYYY-MM-DD` / `clock=YYYY-MM-DDTHH:MM` | that local start time (12:00 without a time), counting from boot; no RTC read |
+| `tz=<POSIX TZ>` | zone for `clock=on`. The last line of a tz database file, for example `CET-1CEST,M3.5.0,M10.5.0/3` (Europe/Berlin, Windows "W. Europe Standard Time"), `EST5EDT,M3.2.0,M11.1.0`, `IST-5:30`. Only `Mm.w.d` rules (no `Jn` / `n`); a summer-time zone must give its rules. Note the POSIX sign: `CET-1` is UTC+1 |
+| `utc_offset_minutes=N` | instead of `tz=`: a fixed offset east of UTC, -720..840 (60 = UTC+1), no summer time |
+
+Windows keeps the RTC in local time, so the zone must match the Windows install's zone
+(`tools/j613/autoinstall/oobe-unattend.xml`: W. Europe Standard Time; the example conf
+sets it). Without `tz=` / `utc_offset_minutes=` the guest gets UTC. Only one of them
+may be given.
+
+When the property is left out (Mu then starts at 2019-01, as `j613 clock off`):
+- `clock=off`;
+- the RTC read fails (no cell for the chip, ADT check, SPMI, SMC);
+- the RTC reads before 2020-01-01 or from 2100-01-01 UTC (implausible, as after an RTC
+  reset), or the local / fixed time is outside Mu's window [2020, 2100);
+- no room in the guest ADT window.
+
+Log lines (physical UART, or the USB console if a host attached in the boot window):
+
+    Standalone J613: clock: CLKM <12 hex> + /arm-io/<bus> <pmu>@0xf900 rtc_offset <12 hex> = <s> s UTC + <n>/32768
+    Standalone J613: clock: wom-wall-clock = 2026-12-03 20:15:07 local (UTC+01:00) counter 0x...
+    Standalone J613: clock: wom-wall-clock left out (<reason>): Mu starts at 2019-01
+
+Hardware check (not run yet): the first line's UTC time must match macOS's clock; in
+Windows, `Get-Date` must show the local time. The SPMI controller base, PMU address and
+cell offset for T8122 come from the Asahi device tree, not from this Air's ADT.
 
 ## What boot.bin does on hardware
 
@@ -94,7 +151,7 @@ Status values:
 - **With `standalone=on`:** Windows starts without the Hackintosh.
   - The display is the panel mirror (`screen=on`).
   - The trackpad works if its firmware is on the ESP.
-  - Windows has no Wi-Fi and the clock reads 2019-01.
+  - Windows has no Wi-Fi. The clock comes from the Air's RTC (see [Wall clock](#wall-clock)).
   - There is no hv.log. Guest UART output goes to the physical UART.
   - Once hv_start runs there is no proxy fallback. A hypervisor crash reboots
     the Air, which then runs boot.bin again and may boot-loop.
