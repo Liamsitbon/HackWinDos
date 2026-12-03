@@ -840,6 +840,63 @@ static void test_mode_switch_edges(void)
     assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 1 &&
            ptp_flags(g_vhf[TP].last, 0) == 3u);
     touch(NULL, 0, 0);
+
+    /*
+     * 4. Mode 0 set while finger A is down (pending); in the frame that
+     *    applies it A has moved and B has touched down. The touchpad
+     *    collection must lift exactly what Windows has down: A at the
+     *    position Windows last saw, and nothing for B (Windows never saw B,
+     *    and a lift for an unknown contact is invalid).
+     */
+    {
+        struct finger a = {1, -1000, 500, 0, 0, 0, 0};
+        struct finger ab[2] = {{1, 1500, -800, 0, 0, 0, 0}, {2, 0, 0, 0, 0, 0, 0}};
+        UCHAR seen[AI_PTP_INPUT_REPORT_SIZE];
+
+        touch(&a, 1, 0);
+        assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 1 &&
+               (ptp_flags(g_vhf[TP].last, 0) & 2u));
+        memcpy(seen, g_vhf[TP].last, sizeof(seen));
+        set_feature(AI_PTP_REPORT_INPUT_MODE, 0);
+        assert(g_ctx.TrackpadVhf.Features.mode_change_pending);
+        before = g_vhf[TP].submits;
+        touch(ab, 2, 0);
+        assert(g_vhf[TP].submits == before + 1);
+        assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 1);
+        assert(ptp_id(g_vhf[TP].last, 0) == ptp_id(seen, 0));
+        assert(!(ptp_flags(g_vhf[TP].last, 0) & 2u));
+        assert(ptp_x(g_vhf[TP].last, 0) == ptp_x(seen, 0) &&
+               ptp_y(g_vhf[TP].last, 0) == ptp_y(seen, 0));
+        assert(PTP_BUTTON(g_vhf[TP].last) == 0);
+        touch(NULL, 0, 0);
+        assert(g_ctx.TrackpadReportedMode == 0u);
+
+        /*
+         * 5. Back to mode 3 while A is down (pending, mouse mode). C touches
+         *    down while the switch waits and is never reported; when all lift
+         *    and the switch takes effect, the touchpad must not report a
+         *    lift of C (or of anything else).
+         */
+        touch(&a, 1, 0);
+        set_feature(AI_PTP_REPORT_INPUT_MODE, 3);
+        assert(g_ctx.TrackpadVhf.Features.mode_change_pending);
+        touch(&a, 1, 0);              /* release in the mouse collection */
+        {
+            struct finger ac[2] = {a, {3, 2500, -1500, 0, 0, 0, 0}};
+
+            touch(ac, 2, 0);          /* C touches down, still pending */
+            touch(&ac[1], 1, 0);      /* A lifts, C down, still pending */
+        }
+        before = g_vhf[TP].submits;
+        touch(NULL, 0, 0);            /* all up: mode 3 takes effect */
+        assert(g_ctx.TrackpadReportedMode == 3u);
+        assert(g_vhf[TP].submits == before ||
+               (g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 0));
+        touch(&a, 1, 0);              /* a new touch is reported normally */
+        assert(g_vhf[TP].last[0] == AI_PTP_REPORT_INPUT && PTP_COUNT(g_vhf[TP].last) == 1 &&
+               ptp_flags(g_vhf[TP].last, 0) == 3u);
+        touch(NULL, 0, 0);
+    }
     device_cleanup();
 }
 
