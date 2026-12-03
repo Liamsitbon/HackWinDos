@@ -666,6 +666,8 @@ static void test_trackpad_and_power(void)
         assert(m.count == 0 && g_ctx.StaleReportsDiscarded == 2);
         assert(g_vhf[KBD].submits == kbd_before && g_vhf[TP].submits == tp_before);
         assert(m.kbd_leds == 0x00);             /* the LED state Windows last set */
+        /* diagnostics still describe the kept keyboard descriptor */
+        assert(g_ctx.Diagnostics.KeyboardContractValid);
         /* same VHF devices, Windows' input mode kept */
         assert(g_vhf[KBD].created == 1 && g_vhf[TP].created == 1);
         tick();

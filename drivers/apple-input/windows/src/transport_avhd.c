@@ -385,6 +385,19 @@ NTSTATUS AiTransportStart(PAI_DEVICE_CONTEXT Context)
     RtlZeroMemory(&Context->Diagnostics, sizeof(Context->Diagnostics));
     Context->Diagnostics.Version = AI_DIAGNOSTIC_SNAPSHOT_VERSION_4;
     Context->Diagnostics.Size = sizeof(Context->Diagnostics);
+    if (Context->KeyboardVhfState == AiVhfRunning) {
+        /*
+         * The keyboard kept its descriptor over Dx, so AiAvhdLoadKeyboard
+         * does not run again: record it here, or AppleInputDiag shows no
+         * descriptor and an invalid keyboard contract after every resume.
+         */
+        Context->Diagnostics.KeyboardContractValid =
+            Context->KeyboardInputContract.valid ? TRUE : FALSE;
+        AiDiagnosticsRecordDescriptor(
+            Context, ai_descriptor_store_get(&Context->Descriptors, 1u));
+        AiDiagnosticsRecordDescriptor(
+            Context, ai_descriptor_store_get(&Context->Descriptors, 2u));
+    }
     Context->TrackpadScanTime100us = 0;
     Context->TrackpadConsecutiveSubmissionFailures = 0;
     Context->TrackpadPublicationFailed = FALSE;
