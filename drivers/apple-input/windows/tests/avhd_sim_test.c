@@ -135,16 +135,23 @@ LARGE_INTEGER KeQueryPerformanceCounter(LARGE_INTEGER *f)
 void KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
 void KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *i) { assert(*l == 0); *l = 1; *i = 0; }
 void KeReleaseSpinLock(KSPIN_LOCK *l, KIRQL i) { assert(*l == 1); *l = 0; (void)i; }
-void WdfWaitLockAcquire(WDFWAITLOCK l, void *t) { (void)l; (void)t; }
-void WdfWaitLockRelease(WDFWAITLOCK l) { (void)l; }
+/*
+ * WDF deletes a device's child objects (wait locks, timer, interrupt) before
+ * it calls the device's EvtCleanupCallback (EVT_WDF_OBJECT_CONTEXT_CLEANUP):
+ * device_cleanup() marks them deleted, and any use of one then fails.
+ */
+static BOOLEAN g_children_deleted;
+void WdfWaitLockAcquire(WDFWAITLOCK l, void *t) { (void)l; (void)t; assert(!g_children_deleted); }
+void WdfWaitLockRelease(WDFWAITLOCK l) { (void)l; assert(!g_children_deleted); }
 BOOLEAN WdfTimerStart(WDFTIMER t, LONGLONG d)
 {
     (void)t;
+    assert(!g_children_deleted);
     g_timer_armed = TRUE;
     g_timer_ms = (ULONG)(-d / 10000);
     return TRUE;
 }
-BOOLEAN WdfTimerStop(WDFTIMER t, BOOLEAN w) { (void)t; (void)w; g_timer_armed = FALSE; return TRUE; }
+BOOLEAN WdfTimerStop(WDFTIMER t, BOOLEAN w) { (void)t; (void)w; assert(!g_children_deleted); g_timer_armed = FALSE; return TRUE; }
 WDFOBJECT WdfTimerGetParentObject(WDFTIMER t) { (void)t; return NULL; }
 WDFDEVICE WdfInterruptGetDevice(WDFINTERRUPT i) { (void)i; return NULL; }
 BOOLEAN WdfInterruptQueueWorkItemForIsr(WDFINTERRUPT i) { (void)i; g_work_queued = TRUE; return TRUE; }
@@ -232,6 +239,14 @@ VOID AiDiagnosticsRecordDescriptor(PAI_DEVICE_CONTEXT c, const struct ai_descrip
 VOID AiDiagnosticsPublish(PAI_DEVICE_CONTEXT c) { (void)c; }
 
 /* ---------------- driver event helpers ---------------- */
+
+/* Device removal end: children deleted first, then the device's cleanup. */
+static void device_cleanup(void)
+{
+    g_children_deleted = TRUE;
+    g_cleanup(NULL);
+    g_children_deleted = FALSE;
+}
 
 static void tick(void)
 {
@@ -673,7 +688,7 @@ static void test_trackpad_and_power(void)
         assert(g_unmapped && g_ctx.AvhdRegisters == NULL);
         write_leds(0x02);                        /* must not touch the unmapped page */
         assert(g_vhf[KBD].deletes == 0 && g_vhf[TP].deletes == 0);
-        g_cleanup(NULL);
+        device_cleanup();
         assert(g_vhf[KBD].deletes == 1 && g_vhf[TP].deletes == 1);
         assert(g_ctx.KeyboardVhfState == AiVhfAbsent && g_ctx.TrackpadVhfState == AiVhfAbsent);
     }
@@ -707,7 +722,7 @@ static void test_bad_reports(void)
         assert(g_ctx.Diagnostics.TrackpadReportRejectedCount == 1);
     }
     touch(&f1, 1, 0);       /* mouse mode: first frame, no motion */
-    g_cleanup(NULL);
+    device_cleanup();
 }
 
 static void test_vhf_backoff_and_version1(void)
@@ -750,7 +765,7 @@ static void test_vhf_backoff_and_version1(void)
         tick();
         assert(g_ctx.TrackpadVhfState == AiVhfRunning && g_vhf[TP].created == 1);
     }
-    g_cleanup(NULL);
+    device_cleanup();
 
     /* Nothing ever becomes ready: fast polling stops after the startup window. */
     model_reset(2);
@@ -761,7 +776,7 @@ static void test_vhf_backoff_and_version1(void)
         tick();
     tick();
     assert(g_timer_ms == 500u);
-    g_cleanup(NULL);
+    device_cleanup();
 }
 
 /* No interrupt resource (AI_AVHD_START_FLAG_NO_INTERRUPT) and TransportOnly. */
@@ -788,7 +803,7 @@ static void test_no_interrupt_and_transport_only(void)
     AiTransportStop(&g_ctx);
     assert(!g_timer_armed);
     g_ctx.AvhdStartFlags = 0;
-    g_cleanup(NULL);
+    device_cleanup();
 
     /* TransportOnly publishes nothing and settles to the steady poll */
     model_reset(2);
@@ -802,7 +817,7 @@ static void test_no_interrupt_and_transport_only(void)
     assert(g_ctx.KeyboardVhfState == AiVhfAbsent && !g_vhf[KBD].attempts);
     AiTransportStop(&g_ctx);
     g_ctx.TransportOnly = FALSE;
-    g_cleanup(NULL);
+    device_cleanup();
 }
 
 int main(void)
