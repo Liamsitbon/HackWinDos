@@ -637,6 +637,49 @@ int main(void)
     hv_guest_ram_test_dram_base = 0;
     hv_guest_ram_test_dram_size = ~0ULL;
 
+    /* ---- misaligned virtqueue parts (virtio 1.2 2.7: descriptor table 16, driver area 2,
+       device area 4 bytes): the avail/used idx fields are accessed with LDARH/STLRH, which
+       fault at EL2 when misaligned, so the queue is refused at enable time (NEEDS_RESET)
+       and never touched. Under UBSan the old code reported misaligned loads/stores here. ---- */
+    for (int variant = 0; variant < 3; variant++) {
+        mmio_w(cap_common + STAT, 0, 0);
+        mmio_w(cap_common + STAT, 3, 0);
+        mmio_w(cap_common + GFSEL, 0, 2);
+        mmio_w(cap_common + GF, (1u << 16) | (1u << 5), 2);
+        mmio_w(cap_common + GFSEL, 1, 2);
+        mmio_w(cap_common + GF, 1, 2);
+        mmio_w(cap_common + STAT, 3 | 8, 0);
+        mmio_w(cap_common + QSEL, 0, 1);
+        u8 *qd = alloc_page() + (variant == 0 ? 8 : 0);
+        u8 *qa = alloc_page() + (variant == 1 ? 1 : 0);
+        u8 *qu = alloc_page() + (variant == 2 ? 66 : 64);
+        set_desc(&(struct guest_q){.num = 256, .desc = qd}, 0, rxbufs[0], 12 + 1514, 2, 0);
+        put16(qa + 4, 0);
+        put16(qa + 2, 1); /* one buffer offered */
+        mmio_w(cap_common + QDESC, (u32)ipa(qd), 2);
+        mmio_w(cap_common + QDESC + 4, ipa(qd) >> 32, 2);
+        mmio_w(cap_common + QAVL, (u32)ipa(qa), 2);
+        mmio_w(cap_common + QAVL + 4, ipa(qa) >> 32, 2);
+        mmio_w(cap_common + QUSED, (u32)ipa(qu), 2);
+        mmio_w(cap_common + QUSED + 4, ipa(qu) >> 32, 2);
+        inj = injected;
+        mmio_w(cap_common + QEN, 1, 1);
+        CHECK(mmio_r(cap_common + QEN, 1) == 0);
+        CHECK(mmio_r(cap_common + STAT, 0) & 0x40);
+        CHECK(injected == inj); /* no notification before DRIVER_OK */
+        mmio_w(cap_common + STAT, 3 | 8 | 4, 0);
+        hv_vnet_rx(frame, 60);
+        ok = 1;
+        for (int i = 0; i < 16; i++)
+            ok &= qu[i] == 0;
+        CHECK(ok);
+    }
+    mmio_w(cap_common + STAT, 0, 0);
+    CHECK(mmio_r(cap_common + STAT, 0) == 0); /* the reset clears NEEDS_RESET */
+    memset(gq, 0, sizeof(gq));
+    driver_init();
+    CHECK(!(mmio_r(cap_common + STAT, 0) & 0x40));
+
     /* ---- BAR moved by pci.sys ---- */
     bar = 0x402000000ULL;
     cfgw(0x10, (u32)bar);

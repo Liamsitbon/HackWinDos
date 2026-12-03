@@ -212,6 +212,8 @@ static u8 sae_pw[256];
 static u16 sae_pw_len;
 static int key_src; /* 1: the last key came through WSEC_PMK, 2: through sae_password */
 static int escans;
+static bool escan_inject_bad; /* one malformed result (buflen under the header) per scan */
+#define CH6_SIM 0x1006
 static u32 escan_ver_got, escan_nssid;
 static char escan_ssids[10][33];
 
@@ -599,6 +601,28 @@ static s16 fw_escan(const u8 *data, u32 dlen)
             if (directed)
                 queue_scan_result(ap, sync, true, ap->rssi);
         }
+    }
+    if (escan_inject_bad) {
+        /* a malformed result: buflen 0 (under the 12-byte escan header), a bss_info that
+           claims 16 MiB with an IE block of almost that size */
+        static u8 bad[12 + 128 + 8];
+        memset(bad, 0, sizeof(bad));
+        p32(bad, 0, 0);
+        p32(bad, 4, 109);
+        p16(bad, 8, sync);
+        p16(bad, 10, 1);
+        u8 *bi = bad + 12;
+        p32(bi, 0, 109);
+        p32(bi, 4, 0x1000000);
+        memcpy(bi + 8, "\x02\x00\x00\x00\x00\xee", 6);
+        p16(bi, 16, 0x0011);
+        bi[18] = 3;
+        memcpy(bi + 19, "Bad", 3);
+        p16(bi, 72, CH6_SIM);
+        p16(bi, 78, (u16)-30);
+        p16(bi, 116, 128);
+        p32(bi, 120, 0x00ffff00);
+        queue_event_data(BRCM_E_ESCAN_RESULT, 8 /* PARTIAL */, 0, 0, bad, sizeof(bad));
     }
     u8 f[12] = {0};
     p32(f, 0, 12);
@@ -1503,6 +1527,46 @@ int main(void)
         CHECK(log_has_since(m, "\"Vault\" WPA3-SAE, channel 36 (5 GHz)\n"));
         escan_max_ver = 4;
 
+        /* ---- a malformed escan result (buflen under the 12-byte header) is dropped: the
+           "buflen - 12" bound used to wrap and the IE walk ran off the event buffer ---- */
+        naps = 0;
+        set_ap(0, "HomeNet", 1, CH36, -60, AP_TRANS, pw_home, pmk_home);
+        escan_inject_bad = true;
+        brcm_conn_set_networks(nets, 1);
+        drop_link();
+        m = log_mark();
+        CHECK(brcm_conn_connect(60000) == 0);
+        escan_inject_bad = false;
+        CHECK(log_has_since(m, "wlan: scan: 1 access points (0 hidden)\n"));
+        {
+            u32 nres = 0;
+            const struct brcm_bss *res = brcm_escan_results(&nres);
+            for (u32 k = 0; k < nres; k++)
+                CHECK(res[k].bssid[5] != 0xee);
+        }
+
+        /* ---- every saved network in range gets its attempts: two strong transition
+           networks with a wrong stored password (3 attempts each: SAE, PSK, passphrase)
+           used to fill the 6-attempt plan, so the weaker third one was never tried, in
+           any round ---- */
+        naps = 0;
+        set_ap(0, "Strong1", 21, CH36, -40, AP_TRANS, pw_home, pmk_home);
+        set_ap(1, "Strong2", 22, CH44, -45, AP_TRANS, pw_office, pmk_office);
+        set_ap(2, "Weak3", 23, CH6, -75, AP_PSK, pw_attic, pmk_attic);
+        {
+            struct brcm_net three[3] = {mknet("Strong1", pmk_none, pw_wrong),
+                                        mknet("Strong2", pmk_none, pw_wrong),
+                                        mknet("Weak3", pmk_attic, pw_attic)};
+            brcm_conn_set_networks(three, 3);
+            drop_link();
+            m = log_mark();
+            j0 = njlog;
+            CHECK(brcm_conn_connect(120000) == 0);
+            CHECK(njlog == j0 + 7 && !strcmp(jlog[j0 + 6].ssid, "Weak3") &&
+                  jlog[j0 + 6].result == 0);
+            CHECK(log_has_since(m, "\"Weak3\" WPA2-PSK, channel 6 (2.4 GHz)\n"));
+        }
+
         /* ---- link loss: 2 s grace, rounds with 5 s / 10 s pauses, reconnect ---- */
         naps = 0;
         set_ap(0, "HomeNet", 1, CH36, -60, AP_TRANS, pw_home, pmk_home);
@@ -1543,6 +1607,26 @@ int main(void)
         CHECK(run_until(m, "wlan: link back without a new join (firmware roam)\n", 100));
         run_ms(3000);
         CHECK(njlog == j0 && brcm_conn_quality()->reconnects == 1);
+
+        /* ---- the firmware gets the link back after the grace time, during the pause
+           between rounds: that link is kept, the next round does not tear it down ---- */
+        m = log_mark();
+        e0 = escans;
+        aps[0].off = true;
+        link_drop_event(7);
+        CHECK(run_until(m, "wlan: no saved network joined (round 1); next scan in 5 s\n", 3000));
+        CHECK(escans == e0 + 1);
+        m = log_mark();
+        j0 = njlog;
+        aps[0].off = false;
+        cur_ap = &aps[0];
+        queue_event(BRCM_E_ROAM, 0, 0, 0);
+        queue_event(BRCM_E_LINK, 0, 0, 1);
+        queue_event(BRCM_E_PSK_SUP, 6, 0, 0);
+        CHECK(run_until(m, "wlan: link back without a new join (firmware roam)\n", 100));
+        run_ms(12000);
+        CHECK(escans == e0 + 1 && njlog == j0 && !log_has_since(m, "wlan: joining"));
+        CHECK(brcm_conn_quality()->reconnects == 1 && brcm_conn_quality()->valid);
 
         /* ---- late FLOW_RING_DELETE_CMPLT after the 1 s recreate ---- */
         CHECK(tx_ready() == 0);
