@@ -45,6 +45,13 @@ python3 tools/j413_direct_setup.py --partition-uuid "$setup_uuid"
 J413_EARLY_LOG_ESP="$asahi_esp_uuid" scripts/build-j413-boot-experiment.sh
 ```
 
+For the recorded EXP-085 build, open
+[`install-j413-boot.command`](../scripts/install-j413-boot.command) in Finder or
+run it from Terminal. It uses the pinned ESP, build hash, and internal Setup
+mount. Run `scripts/install-j413-boot.command --dry-run` to check them before
+installation. Use the explicit installer command below for a different build
+or boot environment.
+
 The new `boot.bin` stores the Setup partition UUID. In the installer command,
 use the Asahi ESP UUID and the SHA-256 from that build. Pass the separate Setup
 mount to preflight both partitions and verify the installation media.

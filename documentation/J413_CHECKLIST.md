@@ -11,6 +11,7 @@ Windows build when they affect the result.
 - [x] Start the installed no-proxy m1n1 payload and reach Mu in the photographed run. [EXP-076](J413_EFI_LOG.md#usb1-failure-photographed-after-the-early-log-build)
 - [x] Recover the bootstrap checkpoint from the internal ESP in macOS. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
 - [x] Recover the autonomous loader checkpoint from the same ESP. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
+- [x] Run the clickable boot.bin installer's read-only preflight against the internal Setup and Asahi ESP. [Installer](../scripts/install-j413-boot.command)
 - [x] Verify the exact local bootstrap and ESP selection in an installer dry run. [EXP-079](../investigation/EXPERIMENTS.md#exp-20261204-j413-079--bounded-type-c-controller-commands)
 - [x] Exercise the UEFI menu's 30-second timeout, no-console-input path, numbered USB selection, internal selection and rescan in the host harness. [EXP-083](J413_EFI_LOG.md#timed-uefi-boot-menu-exp-083)
 - [x] Add a second USB filesystem, remove the selected drive and simulate an enumeration failure in the firmware harness. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)

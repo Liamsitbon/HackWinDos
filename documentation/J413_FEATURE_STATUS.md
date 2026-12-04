@@ -163,6 +163,9 @@ stability, then optional devices and applications.
 
 ## Request log
 
+- **2026-12-04, boot.bin installer** — Add a Finder-launchable installer
+  for the recorded internal Setup build, with an optional read-only preflight.
+
 - **2026-12-04, internal Windows Setup** — Add a dedicated Setup source
   partition on the Mac alongside the existing SanDisk media. Continue native
   boot work and record installation and firmware checks. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
