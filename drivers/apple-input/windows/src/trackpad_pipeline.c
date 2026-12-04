@@ -94,33 +94,42 @@ static VOID AiTrackpadSubmit(PAI_DEVICE_CONTEXT Context, const UCHAR *Report,
  * reported: a Tip-clear report is the end of a contact Windows already
  * tracks. Returns 0 when nothing is held.
  */
-static size_t AiTrackpadPtpLiftAll(PAI_DEVICE_CONTEXT Context,
-                                   UCHAR Report[AI_PTP_INPUT_REPORT_SIZE])
+static size_t AiTrackpadPtpLiftAll(PAI_DEVICE_CONTEXT Context, UCHAR *Report)
 {
     const UCHAR *last = Context->TrackpadLastPtpReport;
-    UCHAR count = 0;
-    UCHAR index;
+    SIZE_T reported = last[33];
+    SIZE_T count = 0;
+    SIZE_T index;
     USHORT scan;
 
     if (!Context->TrackpadLastPtpValid)
         return 0;
     RtlZeroMemory(Report, AI_PTP_INPUT_REPORT_SIZE);
     Report[0] = AI_PTP_REPORT_INPUT;
-    for (index = 0; index < last[33] && index < AI_PTP_MAX_CONTACTS; index++) {
-        const UCHAR *contact = last + 1u + (SIZE_T)index * 6u;
+    if (reported > AI_PTP_MAX_CONTACTS)
+        reported = AI_PTP_MAX_CONTACTS;
+    /*
+     * count <= index < AI_PTP_MAX_CONTACTS keeps every write inside the
+     * 35-byte report where the WDK code analysis can see it, and the Tip
+     * bit is cleared with a plain assignment: no compound assignment on a
+     * UCHAR (MSVC C4244 under TreatWarningAsError).
+     */
+    for (index = 0; index < reported && count < AI_PTP_MAX_CONTACTS; index++) {
+        const UCHAR *contact = &last[1u + index * 6u];
+        UCHAR *lifted = &Report[1u + count * 6u];
 
-        if (!(contact[0] & 2u))
+        if ((contact[0] & 2u) == 0u)
             continue;
-        RtlCopyMemory(Report + 1u + (SIZE_T)count * 6u, contact, 6u);
-        Report[1u + (SIZE_T)count * 6u] &= (UCHAR)~2u;   /* Tip Switch clear */
+        lifted[0] = (UCHAR)(contact[0] & 0xfdu);   /* Tip Switch clear */
+        RtlCopyMemory(&lifted[1], &contact[1], 5u);
         count++;
     }
     if (count == 0u && last[34] == 0u)
         return 0;
     scan = AiTrackpadNextScanTime(Context);
-    Report[31] = (UCHAR)scan;
+    Report[31] = (UCHAR)(scan & 0xffu);
     Report[32] = (UCHAR)(scan >> 8);
-    Report[33] = count;
+    Report[33] = (UCHAR)count;
     return AI_PTP_INPUT_REPORT_SIZE;
 }
 
@@ -130,7 +139,7 @@ static size_t AiTrackpadPtpLiftAll(PAI_DEVICE_CONTEXT Context,
  */
 static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
 {
-    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE] = { 0 };
     size_t length = 0;
 
     if (Mode == 3u) {
@@ -155,7 +164,7 @@ static VOID AiTrackpadRelease(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
  */
 static VOID AiTrackpadReleaseButton(PAI_DEVICE_CONTEXT Context, UCHAR Mode)
 {
-    UCHAR report[AI_PTP_INPUT_REPORT_SIZE];
+    UCHAR report[AI_PTP_INPUT_REPORT_SIZE] = { 0 };
     size_t length = 0;
 
     if (Mode == 3u) {
