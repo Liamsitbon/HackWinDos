@@ -19,8 +19,8 @@ function Get-EvidenceSection {
 }
 
 function Get-PowerReport {
-    param([string]$Argument)
-    $lines = @(& powercfg.exe $Argument)
+    param([string[]]$Argument)
+    $lines = @(& powercfg.exe @Argument)
     if ($LASTEXITCODE -ne 0) {
         throw "powercfg $Argument returned exit code $LASTEXITCODE"
     }
@@ -44,7 +44,7 @@ $report = [ordered]@{
                 'Net', 'Bluetooth', 'MEDIA', 'AudioEndpoint', 'HIDClass',
                 'Keyboard', 'Mouse', 'USB', 'USBDevice', 'DiskDrive',
                 'SCSIAdapter', 'Battery', 'Camera', 'Image', 'Biometric',
-                'Display', 'Monitor'
+                'Display', 'Monitor', 'System', 'Firmware', 'USBConnectorManager'
             )
         } | Select-Object Class, FriendlyName, Status, Problem
     }
@@ -55,6 +55,21 @@ $report = [ordered]@{
         Get-CimInstance -ClassName Win32_SoundDevice |
             Select-Object Name, Status, ConfigManagerErrorCode
     }
+    Battery = Get-EvidenceSection {
+        Get-CimInstance -ClassName Win32_Battery |
+            Select-Object BatteryStatus, EstimatedChargeRemaining
+    }
+    Displays = Get-EvidenceSection {
+        Get-CimInstance -ClassName Win32_VideoController |
+            Select-Object Name, Status, DriverVersion, CurrentHorizontalResolution,
+                CurrentVerticalResolution, CurrentRefreshRate
+    }
+    Disks = Get-EvidenceSection {
+        Get-Disk | Select-Object BusType, PartitionStyle, OperationalStatus, HealthStatus,
+            LogicalSectorSize, PhysicalSectorSize, IsBoot, IsSystem
+    }
+    PowerRequests = Get-EvidenceSection { Get-PowerReport '/requests' }
+    WakeArmed = Get-EvidenceSection { Get-PowerReport @('/devicequery', 'wake_armed') }
     SleepStates = Get-EvidenceSection { Get-PowerReport '/a' }
     LastWake = Get-EvidenceSection { Get-PowerReport '/lastwake' }
     LastPowerEvents = Get-EvidenceSection {

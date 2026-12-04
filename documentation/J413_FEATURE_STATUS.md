@@ -22,7 +22,7 @@ and preserve the SanDisk's existing partitions and files.
 | Windows Setup from the SanDisk on USB1 | **Failed**. UsbBus bound, but the final USB1 xHCI snapshot showed both root ports disconnected. macOS enumerates the same SSD on USB1. | EFI sees a connected port, then USB I/O, USB-backed Block I/O, FAT and the ARM64 loader. Windows enters Setup and reads the source media. |
 | Boot eligible EFI files from available filesystems | **Partial**. The USB stage scans suitable USB-backed filesystems for the case-insensitive ARM64 fallback path. A known fixed-volume Setup fallback is separate. General arbitrary EFI entry selection remains open. | Offer bootable ARM64 EFI applications from supported visible volumes without requiring a working input device for default boot. |
 | Preserve the external SSD and existing setup/install partitions | **Passed** for this diagnostic work. Windows source remains on `WINSETUP` and the existing destination on `WINTARGET`. | Both partitions and existing files remain readable after each firmware update. |
-| Persistent boot diagnostics readable from macOS | **Partial**. Both forked m1n1 slots were prepared during installation. The USB UEFI log is zero-filled and the photo reports `phase log not saved: Not Found`. A new privileged raw read is needed to check whether m1n1 wrote its slots. | Compare the independently recovered bootstrap, loader and UEFI checkpoints after the next unsuccessful boot. |
+| Persistent boot diagnostics readable from macOS | **Partial**. Both m1n1 logs persisted and were read back on J413 in EXP-078. The EFI phase log is still missing. | Compare the independently recovered bootstrap, loader and UEFI checkpoints after the next unsuccessful boot. |
 | UEFI Boot branding, stage text, progress, and kernel output | **Partial**. Boot-stage diagnostics appear. Polished progress, display handoff, and continuous Windows kernel output remain open. | Readable progress follows real checkpoints without fake logos, prolonged blank frames or clipped failure text. |
 | Built-in keyboard and trackpad | **Partial**. DockChannel/VHF Windows source exists. An earlier operator report observed no built-in input in Recovery. | Both devices usable in Setup and desktop after a cold boot, with input tested again after wake. |
 | Xbox controller for recovery input | **Open**. No physical UEFI input result. | Verify input in the boot selection/recovery context with the actual controller and connection. |
@@ -41,8 +41,8 @@ and preserve the SanDisk's existing partitions and files.
 ### Driver verification on Windows
 
 After Setup succeeds, run `./scripts/collect-j413-runtime.ps1 -OutputPath ./j413-runtime.json` on Windows to
-record PnP enumeration, network adapter status, sound endpoints and the
-available sleep/wake diagnostics. The report is local. The functional tests
+record PnP enumeration, network, sound, battery, display, disks, wake-armed
+devices and current power requests. The report is local. The functional tests
 in the table still require exercising each device. WiFiCx/NDIS, the Windows
 Bluetooth stack and ACX define distinct integration boundaries.
 
@@ -131,7 +131,33 @@ stability, then optional devices and applications.
 
 [Apple Continuity feature and device requirements](https://support.apple.com/en-gb/108046) · [Windows on Arm compatibility](https://learn.microsoft.com/en-us/windows/arm/faq) · [Microsoft indirect display driver model](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
 
+## Additional acceptance checks
+
+| Capability | Status and required J413 result |
+| --- | --- |
+| Read back both m1n1 checkpoints from macOS | **Passed** in EXP-078. The owner recovered the bootstrap and loader snapshots from the installed image. |
+| Read back the UEFI phase log after a failed USB boot | **Failed** in the recorded attempt. Verify a new phase record is readable after UEFI exits. |
+| CD3217 attach timing | **Partial**. CD3217 reported detached during early initialization. The new build samples again at handoff. Compare both readings on the same cold boot. |
+| USB filesystem discovery with two drives attached | **Open**. Verify both independently, including unplug and rediscovery before a loader is selected. |
+| Warm restart versus cold USB negotiation | **Open**. Compare controller attachment, orientation and role after each power transition. |
+| Hub, dock and integrated USB device removal | **Open**. Verify that removing one branch preserves independent devices. |
+| NVMe and USB volume stable identity after resume | **Open**. Compare the same test volume before sleep and after wake and verify its contents. |
+| Unexpected shutdown and restart from known-good boot image | **Open**. Preserve recovery access and validate the boot selection and logs after an interrupted test. |
+| Windows graphics driver restart and external display mode changes | **Open**. Record whether the desktop and internal panel recover after a normal mode change or driver reset. |
+| Display rotation, scaling and color profile | **Open**. Verify the advertised modes without relying on UEFI's framebuffer mode alone. |
+| Bluetooth coexistence while audio and Wi-Fi are active | **Open**. Verify uninterrupted playback and input while transferring data on Wi-Fi. |
+| Windows battery and wake diagnostics | **Partial**. Runtime collector reports battery, power requests and wake-enabled devices. Windows hardware results are pending. |
+| Windows disk and display diagnostics | **Partial**. Runtime collector reports controller modes and storage bus and sector information. Verify the reported states on the physical Windows installation. |
+| Timekeeping, RTC and time-zone handoff | **Open**. Verify monotonic timing through standby and correct time after switching between Windows and macOS. |
+| Driver package install, update, removal and rollback | **Open** for J413 Windows. Check signing, version, PnP state and reboot behavior per driver. |
+| Accessibility and input before sign-in | **Open**. Confirm built-in keyboard, trackpad and on-screen input in installer, recovery and sign-in contexts. |
+| USB-C audio adapters and dual-role docks | **Open**. Test ordinary playback, recording and independent disconnect and resume. |
+
 ## Request log
+
+- **2026-12-04, remaining gaps** — Add explicit status for unnamed,
+  unplanned and previously grouped scenarios. Integrate additional J413
+  adaptations and record physical evidence from the attached boot logs.
 
 - **2026-12-04, scope expansion** — Enumerate relevant hardware, operating
   system, software and Apple interoperability features even when the owner
