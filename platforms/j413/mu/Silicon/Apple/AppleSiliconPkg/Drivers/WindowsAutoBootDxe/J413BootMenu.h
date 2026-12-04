@@ -45,15 +45,8 @@ STATIC BOOLEAN J413MenuInternalReady(VOID)
 
 STATIC VOID J413RefreshBootMenuUsb(VOID)
 {
-  while (mEfiHead != NULL) {
-    J413_EFI_CANDIDATE *Next = mEfiHead->Next;
-    FreePool(mEfiHead);
-    mEfiHead = Next;
-  }
-  mEfiTail = NULL;
-  mEfiCount = 0;
-  mEfiScanned = FALSE;
-  (VOID)J413ScanEfiOptions();
+  BOOLEAN Changed;
+  (VOID)J413DiscoverEfiOptions(TRUE, &Changed);
 }
 
 // Return TRUE for an explicit internal choice. USB choices reorder the
@@ -84,11 +77,9 @@ STATIC BOOLEAN J413BootMenu(VOID)
     Status = gBS->WaitForEvent(Events[2] == NULL ? 2 : 3, Events, &Event);
     if (EFI_ERROR(Status) || Event == 0) break;
     if (Event == 1) {
-      if (mEfiHead == NULL) {
-        mEfiScanned = FALSE;
-        (VOID)J413ScanEfiOptions();
-        if (mEfiHead != NULL) J413DrawBootMenu(InternalSeen);
-      }
+      BOOLEAN Changed;
+      (VOID)J413DiscoverEfiOptions(FALSE, &Changed);
+      if (Changed) J413DrawBootMenu(InternalSeen);
       continue;
     }
     EFI_INPUT_KEY Key;
@@ -106,7 +97,19 @@ STATIC BOOLEAN J413BootMenu(VOID)
     }
     if (Key.UnicodeChar >= L'1' && Key.UnicodeChar <= L'0' + J413_MENU_USB_ROWS &&
         (UINTN)(Key.UnicodeChar - L'0') <= mEfiCount) {
-      J413PreferEfiOption((UINTN)(Key.UnicodeChar - L'1'));
+      UINTN Index = (UINTN)(Key.UnicodeChar - L'1');
+      J413_EFI_CANDIDATE *Item = mEfiHead;
+      for (UINTN Row = 0; Row < Index; Row++) Item = Item->Next;
+      EFI_HANDLE Chosen = Item->Handle;
+      BOOLEAN Changed;
+      Status = J413DiscoverEfiOptions(FALSE, &Changed);
+      if (Changed) J413DrawBootMenu(InternalSeen);
+      if (EFI_ERROR(Status)) continue;
+      // Resolve against the handle the user saw, even if earlier rows moved.
+      Index = 0;
+      for (Item = mEfiHead; Item != NULL && Item->Handle != Chosen; Item = Item->Next) Index++;
+      if (Item == NULL) continue;
+      J413PreferEfiOption(Index);
       SelectedUsb = TRUE;
       break;
     }

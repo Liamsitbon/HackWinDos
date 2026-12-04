@@ -90,7 +90,17 @@ static EFI_STATUS open_file(EFI_FILE_PROTOCOL *p,EFI_FILE_PROTOCOL **out,CHAR16 
 }
 static EFI_STATUS open_volume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs,EFI_FILE_PROTOCOL **out){*out=make_file(&roots[fs->index],&roots[fs->index]);return 0;}
 static EFI_SIMPLE_FILE_SYSTEM_PROTOCOL filesystems[]={ {open_volume,0},{open_volume,1} };
-static EFI_STATUS locate(int type,int *guid,VOID *reg,UINTN *count,EFI_HANDLE **out){assert(type==0&&guid==&gEfiSimpleFileSystemProtocolGuid&&!reg);scans++;*count=2;*out=AllocatePool(2*sizeof(EFI_HANDLE));(*out)[0]=(EFI_HANDLE)1;(*out)[1]=(EFI_HANDLE)2;return 0;}
+static unsigned media = 3;
+static EFI_STATUS locate_error;
+static EFI_STATUS locate(int type,int *guid,VOID *reg,UINTN *count,EFI_HANDLE **out)
+{
+ assert(type==0&&guid==&gEfiSimpleFileSystemProtocolGuid&&!reg);scans++;
+ if(locate_error) return locate_error;
+ if(!media) return EFI_NOT_FOUND;
+ *count=0;*out=AllocatePool(2*sizeof(EFI_HANDLE));
+ for(unsigned i=0;i<2;i++) if(media & (1U<<i)) (*out)[(*count)++]=(EFI_HANDLE)(uintptr_t)(i+1);
+ return 0;
+}
 static EFI_STATUS protocol(EFI_HANDLE h,int *guid,VOID **out){assert(guid==&gEfiSimpleFileSystemProtocolGuid);*out=&filesystems[(uintptr_t)h-1];return 0;}
 static struct {EFI_STATUS (*LocateHandleBuffer)(int,int*,VOID*,UINTN*,EFI_HANDLE**);EFI_STATUS (*HandleProtocol)(EFI_HANDLE,int*,VOID**);} services={locate,protocol};
 #define gBS (&services)

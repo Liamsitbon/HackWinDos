@@ -131,9 +131,6 @@ STATIC BOOLEAN J413EfiApplication(EFI_FILE_PROTOCOL *Root, CHAR16 *Path) {
 STATIC VOID J413EfiQueue(EFI_HANDLE Handle, EFI_FILE_PROTOCOL *Root, CHAR16 *Path) {
   J413_EFI_CANDIDATE *Item;
   if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES || StrLen(Path) >= J413_EFI_MAX_PATH) return;
-  for (Item = mEfiHead; Item != NULL; Item = Item->Next) {
-    if (Item->Handle == Handle && J413EfiSamePath(Item->Path, Path)) return;
-  }
   if (!J413EfiApplication(Root, Path)) return;
   Item = AllocateZeroPool(sizeof(*Item));
   if (Item == NULL) { Print(L"UEFI EFI: candidate allocation failed\r\n"); return; }
@@ -152,40 +149,79 @@ STATIC BOOLEAN J413EfiWasOffered(EFI_HANDLE Handle) {
   return FALSE;
 }
 
-STATIC EFI_STATUS J413ScanEfiOptions(VOID) {
-  EFI_STATUS Status;
-  if (!mEfiScanned) {
-    EFI_HANDLE *Handles = NULL;
-    UINTN Count = 0;
-    mEfiScanned = TRUE;
-    Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
-    if (EFI_ERROR(Status)) { if (Handles != NULL) FreePool(Handles); return Status; }
-    // Only the standard ARM64 fallback path, on every readable filesystem.
-    // No Windows Setup dependency gate, BlockIo requirement or recursive scan.
-    for (UINTN Index = 0; Index < Count; Index++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
-      EFI_FILE_PROTOCOL *Root = NULL;
-      CHAR16 Path[J413_EFI_MAX_PATH] = L"\\EFI\\BOOT\\BOOTAA64.EFI";
-#ifdef J413_USB_BOOT_ONLY
-      EFI_DEVICE_PATH_PROTOCOL *Remaining = DevicePathFromHandle(Handles[Index]);
-      EFI_HANDLE Usb = NULL;
-      if (Remaining == NULL || EFI_ERROR(gBS->LocateDevicePath(&gEfiUsbIoProtocolGuid, &Remaining, &Usb))) continue;
-#endif
-      if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) break;
-      if (J413EfiWasOffered(Handles[Index])) continue;
-      Status = gBS->HandleProtocol(Handles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
-      if (EFI_ERROR(Status) || Fs == NULL) continue;
-      Status = Fs->OpenVolume(Fs, &Root);
-      if (EFI_ERROR(Status) || Root == NULL) continue;
-      J413EfiQueue(Handles[Index], Root, Path);
-      Root->Close(Root);
+STATIC BOOLEAN J413EfiQueued(EFI_HANDLE Handle) {
+  for (J413_EFI_CANDIDATE *Item = mEfiHead; Item != NULL; Item = Item->Next) {
+    if (Item->Handle == Handle) return TRUE;
+  }
+  return FALSE;
+}
+
+STATIC VOID J413PruneEfiOptions(EFI_HANDLE *Handles, UINTN Count, BOOLEAN *Changed) {
+  J413_EFI_CANDIDATE **Link = &mEfiHead;
+  mEfiTail = NULL;
+  while (*Link != NULL) {
+    J413_EFI_CANDIDATE *Item = *Link;
+    UINTN Index = 0;
+    while (Index < Count && Handles[Index] != Item->Handle) Index++;
+    if (Index == Count) {
+      *Link = Item->Next;
+      FreePool(Item);
+      mEfiCount--;
+      *Changed = TRUE;
+    } else {
+      mEfiTail = Item;
+      Link = &Item->Next;
     }
+  }
+}
+
+STATIC EFI_STATUS J413DiscoverEfiOptions(BOOLEAN Revalidate, BOOLEAN *Changed) {
+  EFI_HANDLE *Handles = NULL;
+  UINTN Count = 0;
+  UINTN Before;
+  EFI_STATUS Status;
+  *Changed = FALSE;
+  Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
+  if (EFI_ERROR(Status)) {
     if (Handles != NULL) FreePool(Handles);
-    if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) Print(L"UEFI EFI: candidate limit reached\r\n");
-    // Discovery is polled. Empty scans would scroll earlier link diagnostics away.
-    if (mEfiCount != 0) Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
+    // An empty database indicates removal. A failed enumeration is inconclusive.
+    if (Status == EFI_NOT_FOUND) J413PruneEfiOptions(NULL, 0, Changed);
+    return Status;
+  }
+  J413PruneEfiOptions(Handles, Revalidate ? 0 : Count, Changed);
+  Before = mEfiCount;
+  for (UINTN Index = 0; Index < Count; Index++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+    EFI_FILE_PROTOCOL *Root = NULL;
+    CHAR16 Path[J413_EFI_MAX_PATH] = L"\\EFI\\BOOT\\BOOTAA64.EFI";
+    if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) break;
+    if (J413EfiWasOffered(Handles[Index]) || J413EfiQueued(Handles[Index])) continue;
+#ifdef J413_USB_BOOT_ONLY
+    EFI_DEVICE_PATH_PROTOCOL *Remaining = DevicePathFromHandle(Handles[Index]);
+    EFI_HANDLE Usb = NULL;
+    if (Remaining == NULL || EFI_ERROR(gBS->LocateDevicePath(&gEfiUsbIoProtocolGuid, &Remaining, &Usb))) continue;
+#endif
+    Status = gBS->HandleProtocol(Handles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
+    if (EFI_ERROR(Status) || Fs == NULL) continue;
+    Status = Fs->OpenVolume(Fs, &Root);
+    if (EFI_ERROR(Status) || Root == NULL) continue;
+    J413EfiQueue(Handles[Index], Root, Path);
+    Root->Close(Root);
+  }
+  if (Handles != NULL) FreePool(Handles);
+  if (mEfiCount != Before) {
+    *Changed = TRUE;
+    if (mEfiOfferedCount + mEfiCount == J413_EFI_MAX_CANDIDATES) Print(L"UEFI EFI: candidate limit reached\r\n");
+    Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
   }
   return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS J413ScanEfiOptions(VOID) {
+  BOOLEAN Changed;
+  if (mEfiScanned) return EFI_SUCCESS;
+  mEfiScanned = TRUE;
+  return J413DiscoverEfiOptions(FALSE, &Changed);
 }
 
 STATIC VOID J413PreferEfiOption(UINTN Index)

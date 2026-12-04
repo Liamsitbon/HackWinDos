@@ -29,7 +29,8 @@ static int created, closed, waits, clear_count, mode, timer_calls, choose_intern
 static EFI_STATUS key(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *self, EFI_INPUT_KEY *value)
 {
   assert(self != NULL);
-  value->UnicodeChar = mode == 1 ? L'2' : mode == 2 ? L'i' : (mode == 3 || mode == 5) ? L'r' : L'\r';
+  value->UnicodeChar = (mode == 1 || mode == 7) ? L'2' : mode == 2 ? L'i' : (mode == 3 || mode == 5) ? L'r' : L'\r';
+  if (mode == 8 && waits == 1) value->UnicodeChar = L'1';
   if ((mode == 3 || mode == 5) && waits == 2) value->UnicodeChar = L'\r';
   return 0;
 }
@@ -56,6 +57,16 @@ static EFI_STATUS wait_mock(UINTN count,EFI_EVENT *events,UINTN *selected)
   assert(count==(table.ConIn ? 3U : 2U) && events[0]==(void *)1 && events[1]==(void *)2);
   waits++;
   if (mode == 4 && waits == 1) { roots[1].children=first; roots[1].count=1; *selected=1; }
+  else if (mode == 7 && waits == 1) { media=3; *selected=1; }
+  else if (mode == 8 && waits == 1) { media=2; *selected=2; }
+  else if (mode == 9 && waits <= 3) {
+    if (waits==1) locate_error=EFI_DEVICE_ERROR;
+    if (waits==2) { locate_error=0; assert(mEfiCount==2 && clear_count==1); }
+    if (waits==3) { media=0; assert(mEfiCount==2 && clear_count==1); }
+    *selected=1;
+  }
+  else if (mode == 9) { assert(mEfiCount==0 && clear_count==2); *selected=0; }
+  else if (mode == 10) { locate_error=EFI_DEVICE_ERROR; *selected=0; }
   else if (mode == 0 || mode == 4) *selected=0;
   else if (mode == 5 && waits == 1) { roots[1].children=second; *selected=2; }
   else *selected=2;
@@ -84,6 +95,7 @@ static CHAR16 *ConvertDevicePathToText(EFI_DEVICE_PATH_PROTOCOL *path,int displa
 static void reset(int which)
 {
   assert(!allocations && opens==closes);
+  media=3;locate_error=0;
   mode=which;created=closed=waits=clear_count=timer_calls=choose_internal_ready=0;
   table.ConIn = mode==0 || mode==4 ? NULL : &input;
   roots[0].children=first;roots[0].count=1;
@@ -108,6 +120,17 @@ int main(void)
   reset(5);assert(!J413BootMenu() && waits==2 && clear_count==2);
   assert(J413NextEfiOption(&o)==0 && o.Handle==(void*)1 && J413NextEfiOption(&o)==EFI_NOT_FOUND);drain();
   reset(6);assert(!J413BootMenu() && !waits && created==closed);drain();
+  reset(7);media=1;
+  int before=opens;
+  assert(!J413BootMenu() && waits==2 && clear_count==2 && opens-before==4);
+  assert(J413NextEfiOption(&o)==0 && o.Handle==(void*)2);drain();
+  reset(8);
+  assert(!J413BootMenu() && waits==2 && clear_count==2);
+  assert(J413NextEfiOption(&o)==0 && o.Handle==(void*)2);drain();
+  reset(9);
+  assert(!J413BootMenu() && waits==4 && J413NextEfiOption(&o)==EFI_NOT_FOUND);drain();
+  reset(10);
+  assert(!J413BootMenu() && waits==1 && mEfiCount==2 && J413NextEfiOption(&o)==0);drain();
   return 0;
 }
 ''')

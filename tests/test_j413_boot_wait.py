@@ -7,10 +7,8 @@ class BootWaitTests(unittest.TestCase):
     run_c = discovery.EfiDiscoveryTests.run_c
 
     def test_real_scanner_finds_filesystem_published_after_initial_empty_snapshot(self):
-        prelude = discovery.PRELUDE.replace('scans++;*count=2;',
-            'scans++;if(!published){*out=NULL;*count=0;return EFI_NOT_FOUND;}*count=2;')
         header=(ROOT/'platforms/j413/mu/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/J413BootWait.h').read_text()
-        self.run_c('static int published;\n'+prelude+discovery.HEADER.read_text()+r'''
+        self.run_c(discovery.PRELUDE+discovery.HEADER.read_text()+r'''
 #define EVT_TIMER 1
 #define TPL_CALLBACK 8
 #define TimerRelative 0
@@ -19,13 +17,14 @@ typedef void *EFI_EVENT;
 static int created,closed,waits;
 static EFI_STATUS create(int type,int tpl,void *fn,void *arg,EFI_EVENT *out){assert(type==1&&tpl==8&&!fn&&!arg);*out=(void*)(uintptr_t)(++created);return 0;}
 static EFI_STATUS timer(EFI_EVENT e,int type,UINT64 ticks){(void)e;(void)type;(void)ticks;return 0;}
-static EFI_STATUS wait_event(UINTN count,EFI_EVENT *events,UINTN *index){assert(count==2&&events[0]);waits++;if(waits==3)published=1;*index=1;return 0;}
+static EFI_STATUS wait_event(UINTN count,EFI_EVENT *events,UINTN *index){assert(count==2&&events[0]);waits++;if(waits==3)media=3;*index=1;return 0;}
 static EFI_STATUS close_event(EFI_EVENT e){assert(e);closed++;return 0;}
 static struct {EFI_STATUS (*CreateEvent)(int,int,void*,void*,EFI_EVENT*);EFI_STATUS (*SetTimer)(EFI_EVENT,int,UINT64);EFI_STATUS (*WaitForEvent)(UINTN,EFI_EVENT*,UINTN*);EFI_STATUS (*CloseEvent)(EFI_EVENT);} timers={create,timer,wait_event,close_event};
 #undef gBS
 #define gBS (&timers)
 '''+header+r'''
 int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o;
+ media=0;
  assert(J413WaitForBootOption(&o)==0&&waits==3&&scans==4&&created==closed);
  assert(o.Handle==(EFI_HANDLE)1&&!wcscmp(o.Description,L"\\EFI\\BOOT\\BOOTAA64.EFI"));
  assert(J413NextEfiOption(&o)==EFI_NOT_FOUND&&!allocations&&opens==closes&&!other_opens);
