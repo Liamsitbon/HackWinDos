@@ -104,7 +104,10 @@ translation services and the Windows emulation boundary.
 - The XboxGamepad DriverKit bundle and USB HID are separate from internal
   DockChannel. Verify Windows inbox controller support on the actual bus and
   device. Touch ID's ExtensionKit settings UI and SEP authentication are
-  separate components. The catalog records each independently.
+  separate components. The [SEP and Mesa analysis](../coprocessors/AppleSEPManager.kext.md)
+  follows the live providers and both m1n1 boot paths to the Windows biometric
+  interface. The [Rosetta and Prism analysis](ROSETTA.md) follows CPU translation
+  and application ABIs as a separate software stack.
 - KernelKit Libm and pthread provide kernel runtime facilities. ExtensionKit
   `.appex` and `.appexpt` entries describe hosted extensions or extension
   points. A Windows equivalent would be an OS or application function,

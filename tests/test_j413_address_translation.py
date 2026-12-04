@@ -2,7 +2,7 @@ import copy
 import struct
 import unittest
 
-from tools.collect_j413 import translate_registers
+from tools.collect_j413 import collect, translate_registers
 
 
 def bus(address_cells, size_cells, ranges=None):
@@ -75,3 +75,21 @@ class J413AddressTranslationTests(unittest.TestCase):
             translate_registers(node, bad)
         with self.assertRaisesRegex(ValueError, "no parent"):
             translate_registers(node, [])
+
+    def test_sep_bus_properties_do_not_become_memory_ranges(self):
+        root = bus(2, 2)
+        root["name"] = b"device-tree"
+        chosen = {"name": b"chosen", "chip-id": struct.pack("<I", 0x8112)}
+        required = [{"name": name.encode()} for name in
+                    ("aic", "usb-drd1", "sgx", "gfx-asc", "dockchannel-mtp")]
+        sep = {"name": b"sep", "reg": struct.pack("<QQ", 0x20000, 0x4000)}
+        mapper = {"name": b"mapper-sep", "reg": struct.pack("<I", 3)}
+        mesa = {"name": b"mesa", "reg": bytes(32), "interrupts": struct.pack("<II", 17, 3)}
+        root["IORegistryEntryChildren"] = [chosen, *required, sep, mapper, mesa]
+        result = collect(root)["nodes"]
+        self.assertEqual(result["sep"]["physical_reg_pairs"], [["0x20000", "0x4000"]])
+        self.assertEqual(result["mapper-sep"]["reg_property_bytes"], 4)
+        self.assertEqual(result["mesa"]["interrupt_cells"], [17, 3])
+        for name in ("mapper-sep", "mesa"):
+            self.assertNotIn("physical_reg_pairs", result[name])
+            self.assertNotIn("aic_irqs", result[name])

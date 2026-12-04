@@ -10,7 +10,8 @@ import struct
 import subprocess
 
 NODES = {"aic", "usb-drd0", "usb-drd1", "sgx", "gfx-asc",
-         "dockchannel-mtp", "dart-mtp", "mtp", "uart0", "ans", "dart-usb0", "dart-usb1"}
+         "dockchannel-mtp", "dart-mtp", "mtp", "uart0", "ans", "dart-usb0", "dart-usb1",
+         "sep", "dart-sep", "mapper-sep", "iop-sep-nub", "mesa"}
 
 
 def walk(node, parents=()):
@@ -116,6 +117,7 @@ def collect(tree):
     if chosen is None or decode_cells(chosen.get("chip-id"), 4) != [0x8112]:
         raise ValueError("capture is not T8112")
     result = {}
+    non_mmio = {"mesa", "mapper-sep"}
     for node, parents in nodes:
         name = node_name(node)
         if name not in NODES:
@@ -123,7 +125,10 @@ def collect(tree):
         entry = {}
         if "compatible" in node:
             entry["compatible"] = node["compatible"].rstrip(b"\0").decode("ascii").split("\0")
-        if "reg" in node:
+        if name in non_mmio and "reg" in node:
+            entry["reg_property_bytes"] = len(node["reg"])
+            entry["address_resolution_error"] = "bus-specific metadata, not an MMIO extent"
+        elif "reg" in node:
             try:
                 pairs = register_pairs(node, parents[-1]) if parents else []
             except ValueError:
@@ -141,7 +146,8 @@ def collect(tree):
             except ValueError as error:
                 entry["address_resolution_error"] = str(error)
         if "interrupts" in node:
-            entry["aic_irqs"] = decode_cells(node["interrupts"], 4)
+            field = "interrupt_cells" if name in non_mmio else "aic_irqs"
+            entry[field] = decode_cells(node["interrupts"], 4)
         if "aic-iack-offset" in node:
             entry["iack_offset"] = hex(decode_cells(node["aic-iack-offset"], 8)[0])
         if name in result:
