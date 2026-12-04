@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shlex
 import subprocess
 import sys
@@ -173,16 +174,21 @@ def install(data, disk, source, provenance, restoring=False):
 
 
 def main():
-    global ESP_UUID
+    global ESP_UUID, IMAGE_SHA256
     parser = argparse.ArgumentParser(description=__doc__, epilog=
         'Recreating the UEFI environment is a separate procedure: '
         'https://asahilinux.org/docs/platform/open-os-interop/ . '
         'This experimental image has not passed a physical Windows boot.')
     parser.add_argument('--dry-run', action='store_true', help='verify artifact and target; write nothing')
     parser.add_argument('--verify-only', action='store_true', help='verify image without requiring an installed ESP')
+    parser.add_argument('--image-sha256', help='expected SHA-256 of a newly recorded USB discovery build')
     parser.add_argument('--esp-uuid', help='explicit PARTUUID of a newly installed internal Asahi ESP')
     parser.add_argument('--restore', type=Path, metavar='RECOVERY.json')
     args = parser.parse_args()
+    if args.image_sha256:
+        if args.restore or not re.fullmatch('[0-9a-fA-F]{64}', args.image_sha256):
+            parser.error('--image-sha256 needs 64 hexadecimal digits and cannot be used with --restore')
+        IMAGE_SHA256 = args.image_sha256.lower()
     if args.esp_uuid:
         ESP_UUID = str(uuid.UUID(args.esp_uuid)).upper()
     data, source, provenance = recovery(args.restore) if args.restore else candidate()

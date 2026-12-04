@@ -175,6 +175,20 @@ class UsbDiscoveryInstallScriptTests(InstallScriptTests):
         self.assertFalse(self.commands)
         self.assertFalse(self.backups.exists())
 
+    def test_new_usb_build_can_be_explicitly_pinned_without_an_esp(self):
+        sha256 = 'AB' * 32
+        with patch.object(self.installer, 'IMAGE_SHA256'), \
+             patch.object(self.installer, 'candidate', return_value=(b'new', self.root/'candidate', {})), \
+             patch.object(self.installer, 'find_esp') as find_esp, \
+             patch.object(self.installer.sys, 'argv',
+                          ['installer', '--verify-only', '--image-sha256', sha256]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.installer.main()
+            self.assertEqual(self.installer.IMAGE_SHA256, sha256.lower())
+            find_esp.assert_not_called()
+        self.assertFalse(self.commands)
+        self.assertFalse(self.backups.exists())
+
 
 DIRECT_SPEC = importlib.util.spec_from_file_location('j413_direct_installer', ROOT/'scripts/install-j413-direct-setup.py')
 direct_installer = importlib.util.module_from_spec(DIRECT_SPEC)

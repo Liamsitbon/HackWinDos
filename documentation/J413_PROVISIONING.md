@@ -18,7 +18,10 @@ discovery uses the EFI application's exact standard path; it does not require
 rebinding the firmware's internal fallback UUID to the USB partition.
 
 Apple Silicon starts through the internal Asahi UEFI-only stub and its system
-ESP. Stage and verify USB Setup separately. A blank partition for the
+ESP. Stage and verify USB Setup separately. After provisioning an internal ESP,
+the USB path uses `scripts/install-j413-usb-discovery.py` with its measured
+`--esp-uuid` and the recorded build `--image-sha256`. The installer backs up
+the official bootstrap before replacing it with the manifested J413 bundle. A blank partition for the
 installed operating system may be prepared, but Windows media presence says
 nothing about eligibility for installation onto a USB disk.
 
