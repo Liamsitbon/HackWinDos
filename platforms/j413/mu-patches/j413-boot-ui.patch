@@ -14,7 +14,6 @@ index ad72599..e0d1fc3 100644
    DEBUG(
        (EFI_D_INFO,
 diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.c b/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.c
-index 3e117b1..1bdce48 100644
 --- a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.c
 +++ b/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.c
 @@ -1,10 +1,11 @@
@@ -30,7 +29,7 @@ index 3e117b1..1bdce48 100644
  
  #include <Guid/EventGroup.h>
  #include <Library/DebugLib.h>
-@@ -15,14 +16,41 @@
+@@ -15,14 +16,42 @@
  #include <Protocol/LoadedImage.h>
  #include <Protocol/SimpleFileSystem.h>
  
@@ -43,6 +42,7 @@ index 3e117b1..1bdce48 100644
 +#endif
 +
  #define WINDOWS_FALLBACK_LOADER  L"\\EFI\\BOOT\\BOOTAA64.EFI"
+-
 +#ifdef J413_BOOT_CONTRACT
 +#include <Guid/FileInfo.h>
 +#include <Library/BaseLib.h>
@@ -57,22 +57,24 @@ index 3e117b1..1bdce48 100644
 +  return J413DirectSetupOption(Option, &mJ413DirectSetupGuid);
 +}
 +#include "J413BootWait.h"
++#include "J413BootMenu.h"
 +#include "J413UsbProbe.h"
 +#endif
- 
++
 +#ifndef J413_BOOT_CONTRACT
  STATIC EFI_HANDLE  mDriverImageHandle;
  STATIC EFI_EVENT   mReadyToBootEvent;
  STATIC EFI_EVENT   mSimpleFileSystemEvent;
  STATIC VOID        *mSimpleFileSystemRegistration;
  STATIC BOOLEAN     mWindowsStarted;
+-
 +#endif
- 
++
 +#ifndef J413_BOOT_CONTRACT
  STATIC
  VOID
  ConnectAllBlockIoHandles (
-@@ -89,6 +117,11 @@ HasWindowsFallbackLoader (
+@@ -89,6 +118,11 @@
    return !EFI_ERROR (Status);
  }
  
@@ -84,7 +86,7 @@ index 3e117b1..1bdce48 100644
  STATIC
  EFI_STATUS
  StartWindowsFromHandle (
-@@ -100,6 +133,12 @@ StartWindowsFromHandle (
+@@ -100,6 +134,12 @@
    EFI_HANDLE                 LoaderImage;
    EFI_LOADED_IMAGE_PROTOCOL  *LoadedImage;
  
@@ -97,7 +99,7 @@ index 3e117b1..1bdce48 100644
    LoaderPath = FileDevicePath (FileSystemHandle, WINDOWS_FALLBACK_LOADER);
    if (LoaderPath == NULL) {
      return EFI_OUT_OF_RESOURCES;
-@@ -135,6 +174,13 @@ StartWindowsFromHandle (
+@@ -135,6 +175,13 @@
    LoadedImage->LoadOptionsSize = 0;
  
    DEBUG ((DEBUG_ERROR, "WindowsAutoBootDxe: starting %s\n", WINDOWS_FALLBACK_LOADER));
@@ -111,7 +113,7 @@ index 3e117b1..1bdce48 100644
    Status = gBS->StartImage (LoaderImage, NULL, NULL);
    DEBUG ((DEBUG_ERROR, "WindowsAutoBootDxe: StartImage returned %r\n", Status));
    gBS->UnloadImage (LoaderImage);
-@@ -161,8 +207,11 @@ TryStartWindowsFromHandle (
+@@ -161,8 +208,11 @@
                    &gEfiBlockIoProtocolGuid,
                    (VOID **)&BlockIo
                    );
@@ -125,7 +127,7 @@ index 3e117b1..1bdce48 100644
      return FALSE;
    }
  
-@@ -172,7 +221,11 @@ TryStartWindowsFromHandle (
+@@ -172,7 +222,11 @@
                    &gEfiSimpleFileSystemProtocolGuid,
                    (VOID **)&FileSystem
                    );
@@ -138,7 +140,7 @@ index 3e117b1..1bdce48 100644
      return FALSE;
    }
  
-@@ -257,9 +310,71 @@ WindowsAutoBootReadyToBoot (
+@@ -257,8 +311,76 @@
      }
    }
  
@@ -150,7 +152,7 @@ index 3e117b1..1bdce48 100644
 +#endif
    FreePool (Handles);
  }
- 
++
 +#endif
 +
 +#ifdef J413_BOOT_CONTRACT
@@ -182,7 +184,12 @@ index 3e117b1..1bdce48 100644
 +    }
 +    J413UsbInventory();
 +    J413Checkpoint("USB boot connection result", Status);
-+    Status = J413WaitForBootOption(Option);
++    if (gST->ConOut != NULL) {
++      if (J413BootMenu()) goto Internal;
++      Status = J413NextEfiOption(Option);
++    } else {
++      Status = J413WaitForBootOption(Option);
++    }
 +  } else {
 +    Status = J413NextEfiOption(Option);
 +    if (Status == EFI_NOT_FOUND && !mUsbRefreshedAfterReturn) {
@@ -196,6 +203,7 @@ index 3e117b1..1bdce48 100644
 +  J413Checkpoint("USB ARM64 selection result", Status);
 +  if (!EFI_ERROR(Status)) return Status;
 +
++Internal:
 +  mInternalTried = TRUE;
 +  Status = J413ConnectBootNvme(&mJ413DirectSetupGuid);
 +  J413LogStatus("NVMe boot connection result", Status);
@@ -206,11 +214,10 @@ index 3e117b1..1bdce48 100644
 +}
 +STATIC J413_WINDOWS_SETUP mSetup = { GetJ413SetupOption };
 +#endif
-+
+ 
  EFI_STATUS
  EFIAPI
- WindowsAutoBootDxeInitialize (
-@@ -267,9 +382,18 @@ WindowsAutoBootDxeInitialize (
+@@ -267,9 +389,18 @@
    IN EFI_SYSTEM_TABLE  *SystemTable
    )
  {
@@ -229,12 +236,13 @@ index 3e117b1..1bdce48 100644
    mDriverImageHandle = ImageHandle;
    mWindowsStarted = FALSE;
  
-@@ -304,4 +428,5 @@ WindowsAutoBootDxeInitialize (
+@@ -304,4 +435,5 @@
                    );
    DEBUG ((DEBUG_ERROR, "WindowsAutoBootDxe: ReadyToBoot hook %r\n", Status));
    return Status;
+-}
 +#endif
- }
++}
 diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.inf b/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.inf
 index 3860c33..ae8f5a7 100644
 --- a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.inf

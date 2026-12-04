@@ -152,7 +152,7 @@ STATIC BOOLEAN J413EfiWasOffered(EFI_HANDLE Handle) {
   return FALSE;
 }
 
-STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
+STATIC EFI_STATUS J413ScanEfiOptions(VOID) {
   EFI_STATUS Status;
   if (!mEfiScanned) {
     EFI_HANDLE *Handles = NULL;
@@ -185,6 +185,28 @@ STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
     // Discovery is polled. Empty scans would scroll earlier link diagnostics away.
     if (mEfiCount != 0) Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
   }
+  return EFI_SUCCESS;
+}
+
+STATIC VOID J413PreferEfiOption(UINTN Index)
+{
+  J413_EFI_CANDIDATE *Previous = NULL;
+  J413_EFI_CANDIDATE *Item = mEfiHead;
+  for (; Item != NULL && Index != 0; Index--) {
+    Previous = Item;
+    Item = Item->Next;
+  }
+  if (Item == NULL || Previous == NULL) return;
+  Previous->Next = Item->Next;
+  if (mEfiTail == Item) mEfiTail = Previous;
+  Item->Next = mEfiHead;
+  mEfiHead = Item;
+}
+
+STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option)
+{
+  EFI_STATUS Status = J413ScanEfiOptions();
+  if (EFI_ERROR(Status) && mEfiHead == NULL) return Status;
   while (mEfiHead != NULL) {
     J413_EFI_CANDIDATE *Item = mEfiHead;
     EFI_DEVICE_PATH_PROTOCOL *Path;

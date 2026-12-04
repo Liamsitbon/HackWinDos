@@ -12,6 +12,9 @@ Windows build when they affect the result.
 - [x] Recover the bootstrap checkpoint from the internal ESP in macOS. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
 - [x] Recover the autonomous loader checkpoint from the same ESP. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
 - [x] Verify the exact local bootstrap and ESP selection in an installer dry run. [EXP-079](../investigation/EXPERIMENTS.md#exp-20261204-j413-079--bounded-type-c-controller-commands)
+- [x] Exercise the UEFI menu's 30-second timeout, no-console-input path, numbered USB selection, internal selection and rescan in the host harness. [EXP-083](J413_EFI_LOG.md#timed-uefi-boot-menu-exp-083)
+- [ ] Verify the menu displays and accepts input on the physical J413.
+- [ ] Verify the menu continues to USB-first automatic boot after 30 seconds on J413.
 - [ ] Confirm exact installed image identity after a new native attempt.
 - [ ] Recover the Mu/UEFI phase log after a failed USB boot.
 - [ ] Confirm EFI Shell fallback shows a readable error when there is no boot device.

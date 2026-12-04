@@ -36,7 +36,7 @@ static EFI_STATUS locate_device_path(int *guid,EFI_DEVICE_PATH_PROTOCOL **path,E
 #define OUT
 #define EFI_INVALID_PARAMETER 4
 static BOOLEAN mUsbStarted, mUsbRefreshedAfterReturn, mInternalTried;
-static int connects, inventories, nvme_connections, internal_picks, nvme_status, waits, failure_screens;
+static int connects, inventories, nvme_connections, internal_picks, nvme_status, waits, failure_screens, choose_internal;
 static int mJ413DirectSetupGuid;
 static EFI_STATUS J413ConnectBootNvme(const int *target){
  assert(target==&mJ413DirectSetupGuid&&connects==1&&waits==1);
@@ -54,6 +54,7 @@ static void J413Checkpoint(const char *s,int v){(void)s;(void)v;}
 static EFI_STATUS J413WaitForBootOption(EFI_BOOT_MANAGER_LOAD_OPTION *o){
  assert(!nvme_connections);waits++;return J413NextEfiOption(o);
 }
+static BOOLEAN J413BootMenu(void){assert(!nvme_connections);waits++;return choose_internal;}
 static void J413ShowUsbFailure(EFI_STATUS s){assert(EFI_ERROR(s));failure_screens++;}
 static struct {void *ConOut;} table={(void*)1};
 #define gST (&table)
@@ -66,7 +67,7 @@ static void reset(void){
  mUsbStarted=mUsbRefreshedAfterReturn=mInternalTried=mEfiScanned=FALSE;
  mEfiCount=mEfiOfferedCount=0;mEfiHead=mEfiTail=NULL;
  scans=connects=inventories=waits=nvme_connections=internal_picks=failure_screens=nvme_status=0;
- filesystem_opens[0]=filesystem_opens[1]=0;usb_media=1;late_usb=0;boot[0].kind=0;
+ filesystem_opens[0]=filesystem_opens[1]=0;choose_internal=0;usb_media=1;late_usb=0;boot[0].kind=0;
  roots[1].children=first;roots[1].count=roots[0].count;
 }
 int main(void){
@@ -84,6 +85,9 @@ int main(void){
  assert(scans==2&&!nvme_connections&&filesystem_opens[0]==1&&filesystem_opens[1]==1);
  assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&nvme_connections==1&&scans==2);
  assert(GetJ413SetupOption(&option)==EFI_NOT_FOUND&&scans==2);
+ reset();choose_internal=1;
+ assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)1);
+ assert(connects==1&&waits==1&&nvme_connections==1&&internal_picks==1&&!scans);
  reset();usb_media=0;
  assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)1);
  assert(!filesystem_opens[0]&&!filesystem_opens[1]&&nvme_connections==1&&internal_picks==1);

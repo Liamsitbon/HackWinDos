@@ -205,3 +205,23 @@ stopped. Match the UEFI failure screen's root-port and filesystem counts
 to this build before deciding whether to change PHY or controller behavior.
 
 [Linux TPS status definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tipd/tps6598x.h) · [Linux DWC3/PIPE sequencing](https://github.com/torvalds/linux/blob/master/drivers/usb/dwc3/dwc3-apple.c)
+
+
+### Timed UEFI boot menu (EXP-083)
+
+The J413 BDS menu displays numbered USB media whose standard ARM64
+`\EFI\BOOT\BOOTAA64.EFI` application can be opened. It shows the
+configured internal Windows Setup option separately and reports whether its
+EFI file is visible. Press a number to prioritize a USB entry, **I** to
+probe and try the internal option, **R** to rescan or **Enter** for Auto.
+Auto rechecks USB at the 30-second deadline and tries it first. The existing
+targeted internal NVMe probe follows if USB is exhausted. The timer starts
+when the menu is displayed and runs even if the input protocol is absent.
+
+The internal option follows the configured GPT target. The current image
+does not search APFS for macOS or bind other internal partitions to build an
+unrestricted file browser. The synchronous internal NVMe probe is deferred
+until needed. It runs outside the menu's input timer. Normal UEFI image
+validation continues to own the boot.
+
+[UEFI event and timer services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
