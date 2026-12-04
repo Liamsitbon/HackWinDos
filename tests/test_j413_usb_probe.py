@@ -65,7 +65,8 @@ static int dt_node_reg(dt_node_t *n,UINT32 i,uint64_t *base,uint64_t *size){asse
 static UINT32 MmioRead32(UINTN addr){assert(addr==0x502a90000ULL||addr==0x502a90004ULL||addr==0x502a90008ULL||addr==0x502a9001cULL);phy_reads++;return 0x1c1700f;}
 static EFI_STATUS read_mem(EFI_PCI_IO_PROTOCOL *p,int width,int bar,UINT64 off,UINTN count,VOID *out){
  assert(p&&width==2&&!bar&&count==1&&!(off&3)&&off<=bar_len-4);reads++;
- *(UINT32*)out=off==0?(mode==6?UINT32_MAX:0x40):off==4?2U<<24:0x203;
+ *(UINT32*)out=off==0?(mode==6?UINT32_MAX:0x40):off==4?2U<<24:
+     (off==0x440||off==0x450)?(mode==7?0x2a0:mode==8?UINT32_MAX:0x203):0x203;
  return mode==5?7:0;
 }
 static EFI_STATUS get_bar(EFI_PCI_IO_PROTOCOL *p,int bar,UINT64 *supports,VOID **out){assert(p&&!bar&&!supports);EFI_ACPI_ADDRESS_SPACE_DESCRIPTOR *d=AllocatePool(sizeof(*d));memset(d,0,sizeof(*d));d->Desc=0x8a;d->Len=sizeof(*d)-3;d->ResType=mode==3?1:0;d->AddrLen=bar_len;d->AddrRangeMin=0x502280000ULL;*out=d;return 0;}
@@ -82,7 +83,11 @@ static struct {EFI_STATUS (*LocateHandleBuffer)(int,int*,VOID*,UINTN*,EFI_HANDLE
         code += r'''
 static void reset(void){assert(!allocations);reads=phy_reads=mode=phy_mode=0;bar_len=0x11800;}
 int main(void){UINT32 v;
- reset();J413UsbSnapshot();assert(reads==12&&phy_reads==4&&!allocations);
+ reset();J413_USB_SNAPSHOT snap=J413UsbSnapshot();assert(reads==12&&phy_reads==4&&!allocations);
+ assert(snap.BoundBuses==1&&snap.ReadablePorts==2&&snap.ConnectedPorts==2);
+ reset();mode=7;snap=J413UsbSnapshot();
+ assert(snap.BoundBuses==1&&snap.ReadablePorts==2&&!snap.ConnectedPorts);
+ reset();mode=8;snap=J413UsbSnapshot();assert(!snap.ReadablePorts&&!snap.ConnectedPorts);
  assert(DWC3_REG_OFFSET+OFFSET_OF(DWC3_CONTROLLER,GCtl)==0xc110);
  assert(DWC3_REG_OFFSET+OFFSET_OF(DWC3_CONTROLLER,GUsb2PhyCfg)==0xc200);
  assert(DWC3_REG_OFFSET+OFFSET_OF(DWC3_CONTROLLER,GUsb3PipeCtl)==0xc2c0);

@@ -103,6 +103,8 @@ GPU branch is recorded in `investigation/EXPERIMENTS.md` and indexed in
 
 ## Documentation
 
+- [J413 feature requests and verification status](documentation/J413_FEATURE_STATUS.md)
+
 - [Standalone installation](documentation/INSTALL.md)
 - [Build and packaging](documentation/BUILD.md)
 - [Standalone and assisted operation](documentation/RUN.md)

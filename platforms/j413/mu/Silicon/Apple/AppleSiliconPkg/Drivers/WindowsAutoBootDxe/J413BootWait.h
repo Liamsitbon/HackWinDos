@@ -25,14 +25,11 @@ STATIC EFI_STATUS J413WaitForBootOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option)
     Print(L"UEFI USB: waiting up to 10 seconds for the exact ARM64 fallback loader\r\n");
     for (UINTN Attempt = 0; Attempt < 50; Attempt++) {
       Probe = gBS->WaitForEvent(2, Events, &Index);
-      if (EFI_ERROR(Probe) || Index == 0) break;
-      // The previous empty queue was consumed. Recheck newly published filesystems.
+      if (EFI_ERROR(Probe)) break;
+      // USB publication can race the deadline. Take one final snapshot without waiting again.
       mEfiScanned = FALSE;
-#ifndef J413_DIRECT_SETUP_ONLY
-      mEfiCount = 0;
-#endif
       Status = J413_BOOT_NEXT_OPTION(Option);
-      if (Status != EFI_NOT_FOUND) break;
+      if (Status != EFI_NOT_FOUND || Index == 0) break;
     }
     if (EFI_ERROR(Probe)) Print(L"UEFI USB: discovery wait returned %r\r\n", Probe);
   }

@@ -83,6 +83,13 @@ references the original experiment ID. Do not call a build "working", "stable", 
 "release" without linking the hardware experiment that demonstrated that claim.
 Do not install or launch an artifact whose SHA-256 and manifest were not recorded.
 
+## J413 feature request log
+
+Record new owner requests for J413 in `documentation/J413_FEATURE_STATUS.md`.
+Update the affected rows with the specific evidence and acceptance checkpoint.
+Use Passed, Partial, Failed, or Open. For physical behavior, use Passed only
+when that row's hardware check has actually completed.
+
 ## Machine-readable change ledger
 
 Every feature, correction, or workflow change must have a row in

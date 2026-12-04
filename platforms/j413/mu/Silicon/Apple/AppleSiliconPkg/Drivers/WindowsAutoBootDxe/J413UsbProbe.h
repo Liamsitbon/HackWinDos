@@ -55,8 +55,15 @@ STATIC VOID J413UsbPhySnapshot(VOID)
   }
 }
 
-STATIC VOID J413UsbSnapshot(VOID)
+typedef struct {
+  UINTN ReadablePorts;
+  UINTN ConnectedPorts;
+  UINTN BoundBuses;
+} J413_USB_SNAPSHOT;
+
+STATIC J413_USB_SNAPSHOT J413UsbSnapshot(VOID)
 {
+  J413_USB_SNAPSHOT Result = {0};
   // Private marker published by the pinned UsbBusDxe on its host handle.
   // UsbBusDxe.inf FILE_GUID; probe its presence without dereferencing BusId.
   EFI_GUID UsbBusGuid = {0x240612b7, 0xa063, 0x11d4, {0x9a,0x3a,0x00,0x90,0x27,0x3f,0xc1,0x4d}};
@@ -74,6 +81,7 @@ STATIC VOID J413UsbSnapshot(VOID)
       Status = gBS->HandleProtocol(Handles[Index], &UsbBusGuid, &Bus);
       Print(L"USB probe: host %u UsbBus binding: %r\r\n", Index, Status);
       J413LogStatus("USB bus binding", Status);
+      if (!EFI_ERROR(Status) && Bus != NULL) Result.BoundBuses++;
       Status = gBS->HandleProtocol(Handles[Index], &gEfiPciIoProtocolGuid, (VOID **)&Pci);
       if (EFI_ERROR(Status) || Pci == NULL) {
         Print(L"USB probe: PCI I/O unavailable: %r\r\n", Status); continue;
@@ -97,9 +105,13 @@ STATIC VOID J413UsbSnapshot(VOID)
         for (UINTN Port = 0; Port < Ports && Port < 8; Port++) {
           // Read PORTSC directly. GetRootHubPortStatus acknowledges change bits
           // and can allocate slots in this xHCI driver, so is not a snapshot API.
-          if (J413UsbRead32(Pci, Bar->AddrLen, Op + 0x400 + 0x10 * Port, L"PORTSC", &Value))
+          if (J413UsbRead32(Pci, Bar->AddrLen, Op + 0x400 + 0x10 * Port, L"PORTSC", &Value) &&
+              Value != MAX_UINT32) {
+            Result.ReadablePorts++;
+            if ((Value & 1) != 0) Result.ConnectedPorts++;
             Print(L"USB probe: port %u connected=%u enabled=%u speed=%u\r\n", Port + 1,
                   Value & 1, (Value >> 1) & 1, (Value >> 10) & 15);
+          }
         }
         if (Ports > 8) Print(L"USB probe: port snapshot limited to 8 of %u\r\n", Ports);
       }
@@ -116,15 +128,25 @@ STATIC VOID J413UsbSnapshot(VOID)
   }
   if (Handles != NULL) FreePool(Handles);
   J413UsbPhySnapshot();
+  return Result;
 }
 
 STATIC VOID J413ShowUsbFailure(EFI_STATUS Status)
 {
   gST->ConOut->ClearScreen(gST->ConOut);
   Print(L"J413: ARM64 fallback not selected (%r)\r\n", Status);
+  J413_USB_SNAPSHOT Usb;
   J413UsbInventory();
-  J413UsbSnapshot();
+  Usb = J413UsbSnapshot();
+  J413LogCount("USB buses bound", Usb.BoundBuses);
+  J413LogCount("USB root ports readable", Usb.ReadablePorts);
+  J413LogCount("USB root ports connected", Usb.ConnectedPorts);
   J413Checkpoint("USB late failure snapshot", Status);
+  Print(L"USB link summary: %u bus bound, %u/%u root ports connected\r\n",
+        Usb.BoundBuses, Usb.ConnectedPorts, Usb.ReadablePorts);
+  if (Usb.ReadablePorts != 0 && Usb.ConnectedPorts == 0) {
+    Print(L"USB link: no device detected at xHCI root ports at the final snapshot\r\n");
+  }
   Print(L"UEFI BOOT: exact \\EFI\\BOOT\\BOOTAA64.EFI, case-insensitive, ARM64 applications only.\r\n");
   J413PauseFailureScreen();
 }

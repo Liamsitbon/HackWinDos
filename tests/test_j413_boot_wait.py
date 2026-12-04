@@ -50,7 +50,7 @@ int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o;
 #define TimerPeriodic 1
 typedef int EFI_STATUS;typedef size_t UINTN;typedef void *EFI_EVENT;
 typedef struct {int ready;} EFI_BOOT_MANAGER_LOAD_OPTION;
-static int mEfiScanned,mEfiCount;
+static int mEfiScanned;
 static int scans,created,closed,waits,set_calls,mode,publication;
 static int Print(const wchar_t *s,...){(void)s;return 0;}
 static EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *o){
@@ -80,11 +80,12 @@ static struct {EFI_STATUS (*CreateEvent)(int,int,void*,void*,EFI_EVENT*);
  EFI_STATUS (*CloseEvent)(EFI_EVENT);} services={create,timer,wait_event,close_event};
 #define gBS (&services)
 ''' + header + r'''
-static void reset(void){mEfiScanned=mEfiCount=scans=created=closed=waits=set_calls=mode=0;publication=3;}
+static void reset(void){mEfiScanned=scans=created=closed=waits=set_calls=mode=0;publication=3;}
 int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o={0};
  reset();assert(J413WaitForBootOption(&o)==0&&o.ready&&scans==4&&waits==3&&created==2&&closed==2);
  reset();publication=0;assert(J413WaitForBootOption(&o)==0&&scans==1&&!created&&!waits);
- reset();publication=100;assert(J413WaitForBootOption(&o)==14&&scans==50&&waits==50&&closed==2);
+ reset();publication=100;assert(J413WaitForBootOption(&o)==14&&scans==51&&waits==50&&closed==2);
+ reset();publication=50;assert(J413WaitForBootOption(&o)==0&&scans==51&&waits==50&&closed==2);
  for(int fail=1;fail<=3;fail++){reset();mode=fail;assert(J413WaitForBootOption(&o)==14&&created==closed);}
  reset();J413PauseFailureScreen();assert(created==1&&closed==1&&waits==1&&set_calls==1);
  return 0;}

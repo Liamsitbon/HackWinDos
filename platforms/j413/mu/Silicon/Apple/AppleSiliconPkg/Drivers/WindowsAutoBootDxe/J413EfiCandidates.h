@@ -182,7 +182,8 @@ STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
     }
     if (Handles != NULL) FreePool(Handles);
     if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) Print(L"UEFI EFI: candidate limit reached\r\n");
-    Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
+    // Discovery is polled. Empty scans would scroll earlier link diagnostics away.
+    if (mEfiCount != 0) Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
   }
   while (mEfiHead != NULL) {
     J413_EFI_CANDIDATE *Item = mEfiHead;

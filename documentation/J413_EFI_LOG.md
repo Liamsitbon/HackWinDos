@@ -94,3 +94,30 @@ the Setup media, and the internal ESP snapshot had a dirty flag and contained
 none of the three logs. That leaves open whether the USB Block I/O, FAT mount,
 or EFI selection failed. See `EXP-20261204-J413-073` and
 `EXP-20261204-J413-074` in the experiment ledger.
+
+
+## USB1 failure photographed after the early-log build
+
+The xHCI controller published its host protocol and UsbBusDxe bound to it.
+The BAR address in the photo matches USB1. Both root-port reads returned
+`0x000002a0`, with the Current Connect Status and Port Enabled bits clear.
+The PHY signal value matched the existing forced USB2 host profile, and DWC3
+reported host mode. At that point the host had not detected a device at
+either of its root ports. The on-screen `0 BOOTAA64.EFI candidates` message
+reports a later outcome of the discovery chain.
+
+The fork's m1n1 USB setup selects the PIPE handler's dummy backend. Mu
+resets DWC3 and sets its host mode, and relies on the inherited PHY state.
+The Linux Apple DWC3 glue describes a transition through Type‑C role and
+orientation, PHY power-up and selection of the native USB3 PIPE path before
+host access. The live ports, power/role and PIPE state need to be distinguished
+before changing the order or guessing register values. The photograph alone
+does not isolate VBUS, role negotiation, USB2 PHY, SuperSpeed mux/orientation,
+or initialization timing.
+
+The revised diagnostic records the count of buses bound, readable root ports
+and ports currently connected at the end of the screen. It quiets the periodic
+empty-candidate output and takes a final scan when the existing deadline
+fires. It does not change the host programming or extend the timed wait.
+
+[Linux Apple DWC3 role and PHY source](https://github.com/torvalds/linux/blob/master/drivers/usb/dwc3/dwc3-apple.c) · [Asahi m1n1 USB setup](https://github.com/AsahiLinux/m1n1/blob/main/src/usb.c)
