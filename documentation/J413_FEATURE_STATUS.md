@@ -60,8 +60,83 @@ Bluetooth stack and ACX define distinct integration boundaries.
 
 [Rosetta / Prism research and PE samples](reverse-engineering/catalog-j413/ROSETTA.md) · [Apple Continuity requirements](https://support.apple.com/en-sg/108046) · [Apple Universal Clipboard](https://support.apple.com/en-us/102430) · [OWL AWDL implementation](https://github.com/seemoo-lab/owl) · [OpenDrop transfer implementation](https://github.com/seemoo-lab/opendrop)
 
+## Detailed hardware coverage
+
+These rows expand the grouped entries above into individual tests. Priority
+is determined by dependencies: boot and storage first, then input and
+stability, then optional devices and applications.
+
+| Capability | Status and required J413 result |
+| --- | --- |
+| Cold USB boot with a drive already connected | **Failed**. See the USB1 photos in the experiment ledger. Recover a loader from the same preconnected SanDisk. |
+| USB-C cable orientation and post-boot hot-plug | **Open**. Test both plug orientations, both physical ports, and reconnect after the Windows driver loads. |
+| USB 2 high speed and USB 3 SuperSpeed | **Open**. Verify negotiated speed, sustained transfer and reconnect for each class. |
+| USB mass storage BOT, UASP, and USB optical/card adapters | **Open**. Verify each supported transport against a known device and compare data after reconnect. |
+| USB HID, game controllers and USB audio | **Open**. Exercise keyboard, mouse, Xbox controller, microphone and audio endpoints individually. |
+| MagSafe 3, USB-C PD, bus power and charging | **Open**. Verify AC attach, charge/undock events, port power and orientation without changing charge limits. |
+| USB4 / Thunderbolt enumeration and tunneled PCIe | **Open**. Verify a dock and each downstream function, plus removal and wake. |
+| USB-C DisplayPort Alt Mode and dock video | **Open**. Confirm direct and docked display negotiation, modes, hot-plug and recovery after unplug. |
+| DisplayPort and HDMI audio through adapters | **Open**. Verify audio device selection, disconnect and suspend/resume with an actual display. |
+| Internal SSD discovery, TRIM and flush | **Partial**. A synthetic NVMe bridge exists. Verify ordinary I/O before enabling trim or measuring write durability. |
+| GPT, FAT32, exFAT, NTFS and APFS | **Partial**. Existing native Setup media and read-only APFS research cover some paths. Verify each filesystem separately and qualify read-only APFS against an image first. |
+| WinPE Recovery, Windows Boot Manager, first reboot and OOBE | **Open** for the current build. Verify installed Windows restarts from its target volume and reaches initial setup. |
+| Recovery and firmware rollback | **Partial**. Host installer keeps a verified previous payload. Exercise a complete recovery and boot the previous image when a physical rollback is needed. |
+| Secure Boot policy, TPM, Windows Hello and BitLocker | **Open** as Windows features. Confirm real ACPI/platform contracts and recovery credentials before enabling protective state. |
+| Core topology, interrupts, timers and PSCI | **Partial**. Mu reaches BDS. Verify Windows scheduling across all cores, interrupt delivery and restart under sustained load. |
+| P/E scheduling, CPU frequency, idle residency | **Open** for Windows. Compare core placement, clocks, throughput, idle draw and stability on battery and AC. |
+| Battery gauge, charging state and AC adapter reporting | **Open** for Windows. Verify percentage, charge/discharge and transitions with known good sensors. |
+| Lid, power button, power-off, reboot, hibernation and standby | **Open** for Windows. Exercise each separately. Record sleep states, wake source and device recovery. |
+| Thermal sensors and fanless throttling | **Open** for Windows. Validate sensor scaling and sustained power/temperature behavior under CPU, GPU and combined workloads. |
+| Keyboard layout, modifiers, function row, backlight and ambient light | **Open** for Windows. Verify native input and then each control, including automatic brightness policies. |
+| Precision touchpad, gestures, palm rejection and haptics | **Partial**. Source-only input work exists. Validate click, drag and multi-finger input, then precision features under Windows. |
+| Panel scanout, native resolution, brightness and color | **Partial**. UEFI output observed. Verify native mode, brightness control, color profile and window transitions with the Windows driver. |
+| WDDM, Direct3D, Vulkan, OpenGL and compute | **Partial**. Graphics research and host code exist. Prove hardware queue submission and presentation, then validate each exposed API separately. |
+| GPU memory residency, TDR recovery and power | **Open** on J413 Windows. Exercise workload eviction, display recovery, sleep/resume and battery behavior. |
+| Media decode, encode and capture | **Open**. Verify H.264 and HEVC functions independently. Evaluate ProRes and supported media APIs separately. |
+| Camera and image signal processor | **Open**. Verify 1080p capture, privacy indication, suspend, video conferencing and unplug/restart behavior. |
+| Neural Engine | **Open**. Identify the public Windows execution boundary and verify actual inference output on the device. |
+| Speakers, headphone detect and microphones | **Open**. Verify each analog/digital route. Establish protection before speaker playback. |
+| Wi‑Fi 2.4/5 GHz, security, throughput and resume | **Open**. Verify each supported band, normal network security, reconnect and coexistence. |
+| Wired network via supported adapters, Wi‑Fi Direct and hotspot | **Open**. Verify each bus and peer mode independently. |
+| Classic Bluetooth, BLE, HID, headset and reconnect | **Open**. Check the actual roles one at a time, including paired-device persistence and sleep/wake. |
+| Print/scan, MIDI, accessibility devices and external peripherals | **Open** for J413 qualification. Use representative Windows class-driver devices after runtime I/O works. |
+| Staged update, installer, rollback and diagnostic export | **Partial**. Bootstrap builds and host verification exist. Qualify recovery and repeated update/rollback on the board. |
+
+[Apple J413 hardware specification](https://support.apple.com/en-us/111867) · [Asahi M2 support by component](https://asahilinux.org/docs/platform/feature-support/m2/) · [Microsoft Modern Standby validation](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/overview-of-modern-standby-validation)
+
+## Detailed Windows, integration and Continuity coverage
+
+| Capability | Status and acceptance criterion |
+| --- | --- |
+| ARM64 Windows applications | **Open** for a physical J413 run. Execute a native test and a real desktop app after OOBE. |
+| x86 and x64 Prism workloads, ARM64EC and ARM64X | **Partial**. Static sample classification exists. Measure architecture, matching outputs and host/plugin calls on the real Windows install. |
+| Rosetta/macOS application ABI interoperability | **Open** for execution. Loader and translation research is documented. Verify the binary, OS API dependencies and lifecycle independently of Windows x86 compatibility. |
+| Games, controller APIs, graphics compatibility, and packaged apps | **Open**. Verify representative native and translated apps, gamepad input and GPU rendering. Kernel extensions of applications need ARM64 builds. |
+| AirDrop file send and receive | **Open**. Verify Apple discovery and a byte-identical transfer in each direction with explicit approval on the receiving device. |
+| AirPlay receiver and sender | **Open**. Verify iPad screen/video/audio arriving in Windows and Windows sending to a supported receiver as separate paths. |
+| Sidecar mirror and extended display | **Open**. Validate both modes, reconnect, display topology recovery, and input including Apple Pencil if supported. |
+| Universal Clipboard | **Open**. Verify opt-in transfer, expiration, text and images in both directions on paired devices. |
+| Handoff | **Open**. Resume a sample activity bidirectionally in a participating app with explicit device identity. |
+| Universal Control | **Open**. Confirm keyboard, pointer and drag/drop across device boundaries independently of display mirroring. |
+| Continuity Camera, document scan, sketch and markup | **Open**. Verify camera and microphone separately from importing drawings, photos and scans. |
+| Instant Hotspot | **Open**. Verify authorized discovery, connect and disconnect from the other device. |
+| iPhone Mirroring, iPhone widgets and notifications | **Open**. Qualify device support and native session availability on the user's devices. |
+| Call relay and SMS forwarding | **Open**. Verify test communication on an explicitly paired device. |
+| Apple Watch Auto Unlock and approval | **Open**. Requires an authenticated device and OS contract. Validate actual success and rejection paths. |
+| Apple Pay, Wallet hand-off and device-backed identity | **Open**. Track availability through supported identity/payment APIs. |
+| Vision Pro display and view mirroring | **Open**. Confirm each direction with supported devices and separate session/display tests. |
+| iCloud files, photos, passwords and device sync | **Open** on J413. Evaluate supported Windows applications and each sync surface after native boot. |
+| Files, clipboard and display with standard cross-platform protocols | **Open**. Report interoperability tests under their actual protocol names. Apple integration remains independently tracked. |
+| Accessibility and Windows desktop integration | **Open**. Verify Narrator, on-screen keyboard, magnification, display scaling and language input on the real system. |
+
+[Apple Continuity feature and device requirements](https://support.apple.com/en-gb/108046) · [Windows on Arm compatibility](https://learn.microsoft.com/en-us/windows/arm/faq) · [Microsoft indirect display driver model](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
+
 ## Request log
 
+- **2026-12-04, scope expansion** — Enumerate relevant hardware, operating
+  system, software and Apple interoperability features even when the owner
+  did not name them individually. Publish the expanded status on `main` and
+  proceed with the first testable boot blocker.
 - **2026-12-04** — Preserve the repeated USB1 boot failure and the two photos.
   Verify Wi‑Fi, Bluetooth, sound, sleep/wake and the rest of the hardware in
   Windows. Continue Rosetta/Prism work. Add AirDrop interoperability, both
