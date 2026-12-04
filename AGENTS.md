@@ -87,6 +87,8 @@ Do not install or launch an artifact whose SHA-256 and manifest were not recorde
 
 Record new owner requests for J413 in `documentation/J413_FEATURE_STATUS.md`.
 Update the affected rows with the specific evidence and acceptance checkpoint.
+Keep corresponding task boxes in `documentation/J413_CHECKLIST.md` current.
+Tick only the specific result supported by the linked evidence.
 Use Passed, Partial, Failed, or Open. For physical behavior, use Passed only
 when that row's hardware check has actually completed.
 

@@ -14,6 +14,9 @@ and preserve the SanDisk's existing partitions and files.
 - **Failed** names a physical acceptance check with a negative result.
 - **Open** means there is no implementation or physical result for the requested feature.
 
+Use the [GitHub checkbox lists](J413_CHECKLIST.md) for step-by-step testing
+and physical acceptance evidence.
+
 ## Native boot and hardware
 
 | Request | Status and current evidence | Acceptance check |
@@ -41,8 +44,8 @@ and preserve the SanDisk's existing partitions and files.
 ### Driver verification on Windows
 
 After Setup succeeds, run `./scripts/collect-j413-runtime.ps1 -OutputPath ./j413-runtime.json` on Windows to
-record PnP enumeration, network, sound, battery, display, disks, wake-armed
-devices and current power requests. The report is local. The functional tests
+record PnP enumeration, driver signatures, CPU topology, network, sound, battery,
+display, disks, filesystems, wake-armed devices and current power requests. The report is local. The functional tests
 in the table still require exercising each device. WiFiCx/NDIS, the Windows
 Bluetooth stack and ACX define distinct integration boundaries.
 
@@ -155,6 +158,9 @@ stability, then optional devices and applications.
 | USB-C audio adapters and dual-role docks | **Open**. Test ordinary playback, recording and independent disconnect and resume. |
 
 ## Request log
+
+- **2026-12-04, task lists** — Add visible GitHub checkboxes and work on
+  the pending USB media and Windows runtime verification steps.
 
 - **2026-12-04, remaining gaps** — Add explicit status for unnamed,
   unplanned and previously grouped scenarios. Integrate additional J413

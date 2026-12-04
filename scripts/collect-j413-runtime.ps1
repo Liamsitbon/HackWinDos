@@ -38,6 +38,16 @@ $report = [ordered]@{
         Get-CimInstance -ClassName Win32_OperatingSystem |
             Select-Object Caption, Version, BuildNumber, OSArchitecture
     }
+    Processors = Get-EvidenceSection {
+        Get-CimInstance -ClassName Win32_Processor |
+            Select-Object Architecture, NumberOfCores, NumberOfLogicalProcessors
+    }
+    DeviceDrivers = Get-EvidenceSection {
+        Get-CimInstance -ClassName Win32_PnPSignedDriver | Where-Object {
+            $_.DeviceClass -in @('DISPLAY', 'NET', 'BLUETOOTH', 'MEDIA', 'SYSTEM',
+                'USB', 'DISKDRIVE', 'SCSIADAPTER', 'HIDCLASS', 'BATTERY', 'BIOMETRIC', 'CAMERA')
+        } | Select-Object DeviceName, DeviceClass, DriverVersion, InfName, IsSigned
+    }
     Devices = Get-EvidenceSection {
         Get-PnpDevice -PresentOnly | Where-Object {
             $_.Status -ne 'OK' -or $_.Class -in @(
@@ -67,6 +77,9 @@ $report = [ordered]@{
     Disks = Get-EvidenceSection {
         Get-Disk | Select-Object BusType, PartitionStyle, OperationalStatus, HealthStatus,
             LogicalSectorSize, PhysicalSectorSize, IsBoot, IsSystem
+    }
+    Volumes = Get-EvidenceSection {
+        Get-Volume | Select-Object FileSystem, DriveType, OperationalStatus, HealthStatus
     }
     PowerRequests = Get-EvidenceSection { Get-PowerReport '/requests' }
     WakeArmed = Get-EvidenceSection { Get-PowerReport @('/devicequery', 'wake_armed') }
