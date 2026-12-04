@@ -142,3 +142,16 @@ connector sample points to earlier Type-C state or I²C visibility instead.
 A real boot is required to obtain either result.
 
 [Linux CD321x/TPS driver](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tipd/core.c) · [TI USB-C status and roles](https://www.ti.com/lit/an/slva843a/slva843a.pdf)
+
+### Physical readback and connector timing (EXP-078)
+
+The submitted capture contains both persisted m1n1 slots. The early sample
+shows CD3217 reporting detached and VBUS code zero, with PIPE selection 0x22
+before and after setup. The old loader record stops at its configured
+pre-hypervisor checkpoint. Its absence of further markers does not
+establish a hang at that instruction, and the EFI record is absent.
+The new diagnostic reads the same CD3217 again immediately before that
+checkpoint, using the recorded device path and existing bounded SMBus
+transactions. It labels early and late values independently and reports
+an unavailable sample separately from a valid detached value. The diagnostic
+issues no CD3217 power or role command at the second sample.

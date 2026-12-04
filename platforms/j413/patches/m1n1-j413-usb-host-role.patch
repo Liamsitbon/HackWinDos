@@ -16,38 +16,60 @@
      uintptr_t atc;
  };
  
-@@ -38,6 +40,43 @@
+@@ -38,6 +40,65 @@
  static tps6598x_irq_state_t tps6598x_irq_state[USB_IODEV_COUNT];
  static bool usb_is_initialized = false;
  
 +#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
 +static struct j413_usb_link_status usb1_link;
-+static bool usb1_sampled;
++static char usb1_i2c_path[MAX_HPM_PATH_LEN];
++static char usb1_hpm_path[MAX_HPM_PATH_LEN];
 +static bool usb1_pipe_valid;
 +static u32 usb1_pipe_before;
 +static u32 usb1_pipe_after;
 +
-+void j413_usb_link_report(void)
++static struct j413_usb_link_status usb1_sample_again(void)
 +{
-+    if (!usb1_sampled && !usb1_pipe_valid)
-+        return;
-+    if (usb1_link.connector_valid) {
-+        u32 status = usb1_link.connector;
-+        printf("USB1 Type-C after HPM powerup: status=%#x attached=%u flipped=%u "
++    struct j413_usb_link_status result = {0};
++    i2c_dev_t *i2c = i2c_init(usb1_i2c_path);
++    if (i2c != NULL) {
++        tps6598x_dev_t *tps = tps6598x_init(usb1_hpm_path, i2c);
++        if (tps != NULL) {
++            result = j413_usb_read_link(tps6598x_read_link_register, tps);
++            tps6598x_shutdown(tps);
++        }
++        i2c_shutdown(i2c);
++    }
++    return result;
++}
++
++static void usb1_print_sample(const char *when, struct j413_usb_link_status sample)
++{
++    if (sample.connector_valid) {
++        u32 status = sample.connector;
++        printf("USB1 Type-C %s: status=%#x attached=%u flipped=%u "
 +               "source=%u host=%u VBUS-code=%u\n",
-+               status, !!(status & J413_USB_PLUG_PRESENT), !!(status & J413_USB_PLUG_FLIPPED),
++               when, status, !!(status & J413_USB_PLUG_PRESENT), !!(status & J413_USB_PLUG_FLIPPED),
 +               !!(status & J413_USB_POWER_SOURCE), !!(status & J413_USB_DATA_HOST),
 +               (status >> J413_USB_VBUS_SHIFT) & 3);
 +    } else {
-+        printf("USB1 Type-C after HPM powerup: connector status unavailable\n");
++        printf("USB1 Type-C %s: connector status unavailable\n", when);
 +    }
-+    if (usb1_link.data_valid) {
-+        u32 data = usb1_link.data;
-+        printf("USB1 Type-C data: status=%#x connected=%u USB2=%u USB3=%u\n", data,
++    if (sample.data_valid) {
++        u32 data = sample.data;
++        printf("USB1 Type-C data %s: status=%#x connected=%u USB2=%u USB3=%u\n", when, data,
 +               !!(data & J413_USB_DATA_PRESENT), !!(data & J413_USB_DATA_USB2),
 +               !!(data & J413_USB_DATA_USB3));
 +    } else {
-+        printf("USB1 Type-C data status unavailable\n");
++        printf("USB1 Type-C data %s: status unavailable\n", when);
++    }
++}
++
++void j413_usb_link_report(void)
++{
++    if (usb1_hpm_path[0]) {
++        usb1_print_sample("after HPM powerup", usb1_link);
++        usb1_print_sample("before hypervisor handoff", usb1_sample_again());
 +    }
 +    if (usb1_pipe_valid)
 +        printf("USB1 PIPE selection: inherited=%#x after-setup=%#x\n",
@@ -60,7 +82,7 @@
  #define PIPEHANDLER_MUX_CTRL             0x0c
  #define PIPEHANDLER_MUX_CTRL_USB3        0x08
  #define PIPEHANDLER_MUX_CTRL_USB4_TUNNEL 0x11
-@@ -109,7 +148,7 @@
+@@ -109,7 +170,7 @@
          printf("usb: Error getting reg with index 0 for %s.\n", drd_path);
          return -1;
      }
@@ -69,7 +91,7 @@
          printf("usb: Error getting reg with index 3 for %s.\n", drd_path);
          return -1;
      }
-@@ -140,16 +179,44 @@
+@@ -140,16 +201,44 @@
      if (pmgr_adt_power_enable(path) < 0)
          return -1;
  
@@ -116,13 +138,14 @@
      return 0;
  }
  
-@@ -305,6 +372,12 @@
+@@ -305,6 +394,13 @@
              continue;
          }
  
 +#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
 +        if (idx == 1 && adt_is_compatible(adt, node, "usbc,cd3217")) {
-+            usb1_sampled = true;
++            snprintf(usb1_i2c_path, sizeof(usb1_i2c_path), "%s", i2c_path);
++            snprintf(usb1_hpm_path, sizeof(usb1_hpm_path), "%s", hpm_path);
 +            usb1_link = j413_usb_read_link(tps6598x_read_link_register, tps);
 +        }
 +#endif

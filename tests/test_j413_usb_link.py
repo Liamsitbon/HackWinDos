@@ -66,3 +66,64 @@ int main(void)
                 str(source), "-o", str(executable),
             ], check=True)
             subprocess.run([executable], check=True)
+
+    def test_late_sample_reuses_validated_paths_and_releases_handles(self):
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("host C compiler unavailable")
+        patch = (ROOT / "platforms/j413/patches/m1n1-j413-usb-host-role.patch").read_text()
+        body = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+        first = body.index("static struct j413_usb_link_status usb1_sample_again")
+        body = body[first:body.index("static void usb1_print_sample", first)]
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "late.c"
+            executable = source.with_suffix("")
+            source.write_text(r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+#include "hv_j413_usb_link.h"
+typedef int i2c_dev_t;
+typedef int tps6598x_dev_t;
+static char usb1_i2c_path[] = "/arm-io/i2c-test";
+static char usb1_hpm_path[] = "/arm-io/i2c-test/hpmBusManager/hpm1";
+static int bus, device, failure, reads, bus_closes, device_closes;
+static i2c_dev_t *i2c_init(const char *path)
+{
+    assert(!strcmp(path, usb1_i2c_path));
+    return failure == 1 ? NULL : &bus;
+}
+static tps6598x_dev_t *tps6598x_init(const char *path, i2c_dev_t *i2c)
+{
+    assert(i2c == &bus && !strcmp(path, usb1_hpm_path));
+    return failure == 2 ? NULL : &device;
+}
+static int tps6598x_read_link_register(void *dev, uint8_t reg, uint32_t *value)
+{
+    assert(dev == &device && (reg == 0x1a || reg == 0x5f));
+    reads++;
+    *value = 1;
+    return 0;
+}
+static void tps6598x_shutdown(tps6598x_dev_t *dev) { assert(dev == &device); device_closes++; }
+static void i2c_shutdown(i2c_dev_t *i2c) { assert(i2c == &bus); bus_closes++; }
+''' + body + r'''
+int main(void)
+{
+    struct j413_usb_link_status s = usb1_sample_again();
+    assert(s.connector_valid && s.data_valid && reads == 2 && bus_closes == 1 && device_closes == 1);
+    failure = 1;
+    s = usb1_sample_again();
+    assert(!s.connector_valid && !s.data_valid && bus_closes == 1 && device_closes == 1);
+    failure = 2;
+    s = usb1_sample_again();
+    assert(!s.connector_valid && !s.data_valid && reads == 2 && bus_closes == 2 && device_closes == 1);
+    return 0;
+}
+''')
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-I", str(ROOT / "platforms/j413/m1n1"),
+                str(source), "-o", str(executable),
+            ], check=True)
+            subprocess.run([executable], check=True)
