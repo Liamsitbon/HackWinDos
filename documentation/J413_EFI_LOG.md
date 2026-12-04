@@ -155,3 +155,19 @@ checkpoint, using the recorded device path and existing bounded SMBus
 transactions. It labels early and late values independently and reports
 an unavailable sample separately from a valid detached value. The diagnostic
 issues no CD3217 power or role command at the second sample.
+
+### Controller timeout and short report (EXP-079)
+
+The J413 no-proxy loader now checks command availability before issuing an
+existing CD3217/TPS6598x command. It bounds the completion polling to one
+second using the platform timer and propagates an unsuccessful SSPS request.
+The same sequence and values are used on successful hardware responses.
+This covers a reproduced fault path in the command executor. The USB1
+physical captures do not establish that this path caused the detached SSD.
+[Linux tipd command timeout and busy handling](https://linux.googlesource.com/linux/kernel/git/torvalds/linux.git/+/1c915d6007fab5b87a8c2516dfd37dd614875f9c/drivers/usb/typec/tipd/core.c)
+
+Use `sudo ./scripts/read-efi-log.sh --disk disk0s4 --summary` for the saved
+stage checkpoints, USB1 samples and EFI selection results. The full copied
+report is still saved under `.local/efi-logs/latest.log`. To summarize that
+copy without another privileged raw read, use
+`python3 tools/read_efi_log.py .local/efi-logs/latest.log --from-report --summary`.

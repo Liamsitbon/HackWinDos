@@ -85,20 +85,61 @@ class FatLogReader:
             sections.append(f'--- {stage} ---\n'.encode() + payload.rstrip() + b'\n')
         return b'\n'.join(sections)
 
+def summarize_report(report):
+    """Return checkpoints and USB evidence without inferring a failure from a missing log."""
+    stage = None
+    stages = {f'--- {name} ---' for name in STAGES}
+    markers = (
+        'USB1 Type-C ', 'USB1 PIPE selection:', 'USB1: preboot host PHY',
+        'USB link summary:', 'USB root ports connected', 'USB-backed Block I/O handles',
+        'USB-backed Simple File System handles', 'USB ARM64 selection result',
+        'Fixed-volume ARM64 selection result', 'tps6598x:', 'usb: tps6598x_powerup failed',
+    )
+    lines = []
+    for line in report.splitlines():
+        if line in stages:
+            stage = line
+            lines.append(line)
+            continue
+        if stage is not None and line:
+            lines.append(line)
+            stage = None
+            continue
+        if line.startswith(markers):
+            lines.append(line)
+    return '\n'.join(lines) + '\n'
+
+
+
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--summary', action='store_true',
+                        help='print saved checkpoints and USB evidence; --output keeps the full report')
+    parser.add_argument('--from-report', action='store_true',
+                        help='read a previously collected text report in summary mode')
     parser.add_argument('--stage', choices=(*STAGES, 'all'), default='efi')
     args = parser.parse_args()
+    if args.summary and args.stage != 'all' and not args.from_report:
+        parser.error('--summary requires --stage all')
+    if args.from_report and not args.summary:
+        parser.error('--from-report requires --summary')
     try:
-        raw_device = args.source.parent == Path('/dev') and args.source.name.startswith('rdisk')
-        with args.source.open('rb', buffering=0) as source:
-            reader = FatLogReader(source, alignment=BLOCK if raw_device else 1)
-            data = reader.report() if args.stage == 'all' else reader.log(args.stage)
+        if args.from_report:
+            with args.source.open('rb') as source:
+                data = source.read(128 * 1024 + 1)
+            if len(data) > 128 * 1024:
+                raise ValueError('saved report exceeds 128 KiB')
+        else:
+            raw_device = args.source.parent == Path('/dev') and args.source.name.startswith('rdisk')
+            with args.source.open('rb', buffering=0) as source:
+                reader = FatLogReader(source, alignment=BLOCK if raw_device else 1)
+                data = reader.report() if args.stage == 'all' else reader.log(args.stage)
     except (OSError, ValueError) as error:
         parser.exit(2, f'Boot log unavailable: {error}\n')
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(data)
-    print(data.decode('ascii', errors='replace'), end='')
+    report = data.decode('ascii', errors='replace')
+    print(summarize_report(report) if args.summary else report, end='')

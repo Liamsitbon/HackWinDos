@@ -127,3 +127,102 @@ int main(void)
                 str(source), "-o", str(executable),
             ], check=True)
             subprocess.run([executable], check=True)
+
+    def test_controller_command_does_not_overwrite_busy_or_wait_forever(self):
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("host C compiler unavailable")
+        source_c = (ROOT / "m1n1_windows/src/tps6598x.c").read_text()
+        command_start = source_c.index("int tps6598x_command(")
+        next_function = source_c.index("int tps6598x_read_link_register(", command_start)
+        command_end = source_c.rindex("#if defined(M1N1_J413)", command_start, next_function)
+        command = source_c[command_start:command_end]
+        powerup = source_c[source_c.index("int tps6598x_powerup("):]
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "command.c"
+            executable = source.with_suffix("")
+            source.write_text(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/types.h>
+#define M1N1_J413
+#define M1N1_NO_PROXY
+#define USEC_PER_SEC 1000000
+#define TPS_REG_CMD1 0x08
+#define TPS_REG_DATA1 0x09
+#define TPS_REG_POWER_STATE 0x20
+#define TPS_CMD_INVALID 0x21434d44
+typedef uint8_t u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef struct { void *i2c; u8 addr; } tps6598x_dev_t;
+static unsigned reads, writes, delays, power_reads, mode;
+static int i2c_smbus_write(void *bus, u8 addr, u8 reg, const u8 *data, size_t len)
+{
+    (void)bus;
+    assert(addr == 1 && data && (reg == TPS_REG_CMD1 || reg == TPS_REG_DATA1));
+    return writes++, (int)len;
+}
+static int i2c_smbus_read(void *bus, u8 addr, u8 reg, u8 *data, size_t len)
+{
+    (void)bus;
+    assert(addr == 1 && reg == TPS_REG_DATA1 && len == 1);
+    *data = 42;
+    return 1;
+}
+static int i2c_smbus_read32(void *bus, u8 addr, u8 reg, u32 *value)
+{
+    (void)bus;
+    assert(addr == 1 && reg == TPS_REG_CMD1 && reads < 10);
+    reads++;
+    if (mode == 2 && reads == 2) return -1;
+    *value = mode == 1 ? 1 : mode == 3 && reads == 2 ? TPS_CMD_INVALID :
+        reads == 1 ? 0 : mode == 4 || reads == 2 ? 1 : 0;
+    return 0;
+}
+static int i2c_smbus_read8(void *bus, u8 addr, u8 reg, u8 *value)
+{
+    (void)bus;
+    assert(addr == 1 && reg == TPS_REG_POWER_STATE);
+    *value = power_reads++ == 0;
+    return 0;
+}
+static u64 timeout_calculate(u32 usec) { assert(usec == USEC_PER_SEC); return 20; }
+static bool timeout_expired(u64 deadline) { assert(deadline == 20); return delays >= 2; }
+static void udelay(unsigned us) { assert(us == 100); delays++; }
+''' + command + powerup + r'''
+static void reset(unsigned setting)
+{
+    reads = writes = delays = power_reads = 0;
+    mode = setting;
+}
+int main(void)
+{
+    tps6598x_dev_t dev = { .addr = 1 };
+    u8 result;
+    reset(0);
+    assert(tps6598x_command(&dev, "TEST", NULL, 0, &result, 1) == 0);
+    assert(reads == 3 && writes == 1 && delays == 1 && result == 42);
+    reset(1);
+    assert(tps6598x_command(&dev, "TEST", NULL, 0, NULL, 0) < 0 && writes == 0);
+    reset(2);
+    assert(tps6598x_command(&dev, "TEST", NULL, 0, NULL, 0) < 0 && reads == 2);
+    reset(3);
+    assert(tps6598x_command(&dev, "TEST", NULL, 0, NULL, 0) < 0 && delays == 0);
+    reset(4);
+    assert(tps6598x_command(&dev, "TEST", NULL, 0, NULL, 0) < 0 && delays == 2);
+    reset(0);
+    assert(tps6598x_powerup(&dev) == 0 && power_reads == 2);
+    reset(1);
+    assert(tps6598x_powerup(&dev) < 0 && power_reads == 1 && writes == 0);
+    return 0;
+}
+''')
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", str(source), "-o", str(executable),
+            ], check=True)
+            subprocess.run([executable], check=True, timeout=10)

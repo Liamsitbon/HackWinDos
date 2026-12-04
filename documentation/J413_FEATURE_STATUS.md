@@ -137,6 +137,7 @@ stability, then optional devices and applications.
 | --- | --- |
 | Read back both m1n1 checkpoints from macOS | **Passed** in EXP-078. The owner recovered the bootstrap and loader snapshots from the installed image. |
 | Read back the UEFI phase log after a failed USB boot | **Failed** in the recorded attempt. Verify a new phase record is readable after UEFI exits. |
+| CD3217 command recovery | **Partial**. The J413 boot profile now rejects a busy command slot, times out a command that never completes, and reports a failed power-up. Host tests pass. Verify the surrounding USB link and boot checkpoints on the Mac. |
 | CD3217 attach timing | **Partial**. CD3217 reported detached during early initialization. The new build samples again at handoff. Compare both readings on the same cold boot. |
 | USB filesystem discovery with two drives attached | **Open**. Verify both independently, including unplug and rediscovery before a loader is selected. |
 | Warm restart versus cold USB negotiation | **Open**. Compare controller attachment, orientation and role after each power transition. |

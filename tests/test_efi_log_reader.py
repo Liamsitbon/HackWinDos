@@ -27,3 +27,17 @@ class ReaderTests(unittest.TestCase):
   with f:
    f.seek(13);f.write(b'\x03')
    with self.assertRaisesRegex(ValueError,'geometry'):FatLogReader(f)
+
+
+class SummaryTests(unittest.TestCase):
+ def test_extracts_both_type_c_samples_without_treating_missing_efi_as_a_hang(self):
+  from tools.read_efi_log import summarize_report
+  report = (
+      "--- bootstrap ---\nchainload prepared (counter 1)\nMMU: noise\n\n"
+      "--- loader ---\nbefore hypervisor initialization (counter 2)\n"
+      "USB1 Type-C after HPM powerup: attached=0\n"
+      "USB1 Type-C before hypervisor handoff: attached=1\n"
+      "tps6598x: SSPS completion timed out\n"
+      "USB1 PIPE selection: inherited=0x22 after-setup=0x22\n\n"
+      "--- efi ---\nUnavailable (J413UEFILOG).\n")
+  self.assertEqual(summarize_report(report), report.replace("MMU: noise\n", "").replace("\n\n", "\n"))
