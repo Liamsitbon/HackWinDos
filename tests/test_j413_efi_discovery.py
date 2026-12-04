@@ -105,7 +105,7 @@ class EfiDiscoveryTests(unittest.TestCase):
 
  def test_exact_path_only_across_filesystems_types_and_cleanup(self):
   self.run_c(PRELUDE+HEADER.read_text()+r'''
-static void reset(void){assert(!allocations);mEfiHead=mEfiTail=NULL;mEfiCount=0;mEfiScanned=0;init_fail=path_fail=malformed=grow=read_fail=0;opens=closes=scans=directory_reads=other_opens=0;roots[1].children=second;roots[1].count=1;boot[0].kind=0;}
+static void reset(void){assert(!allocations);mEfiHead=mEfiTail=NULL;mEfiCount=mEfiOfferedCount=0;mEfiScanned=0;init_fail=path_fail=malformed=grow=read_fail=0;opens=closes=scans=directory_reads=other_opens=0;roots[1].children=second;roots[1].count=1;boot[0].kind=0;}
 int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o;
  reset();assert(J413NextEfiOption(&o)==0&&!wcscmp(o.Description,L"\\EFI\\BOOT\\BOOTAA64.EFI"));
  assert(J413NextEfiOption(&o)==1&&J413NextEfiOption(&o)==1&&scans==1&&opens==closes&&!allocations);
@@ -126,7 +126,7 @@ int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o;
 
  def test_case_insensitive_exact_components_with_bounds_and_arm64_filter(self):
   self.run_c(PRELUDE+HEADER.read_text()+r'''
-static void reset(void){assert(!allocations);mEfiHead=mEfiTail=NULL;mEfiCount=0;mEfiScanned=0;malformed=grow=read_fail=unterminated=oversize=pe32=short_read=0;opens=closes=scans=directory_reads=other_opens=0;first[0].name=L"eFi";efi[0].name=L"bOoT";boot[0].name=L"bootAa64.eFi";boot[0].kind=0;}
+static void reset(void){assert(!allocations);mEfiHead=mEfiTail=NULL;mEfiCount=mEfiOfferedCount=0;mEfiScanned=0;malformed=grow=read_fail=unterminated=oversize=pe32=short_read=0;opens=closes=scans=directory_reads=other_opens=0;first[0].name=L"eFi";efi[0].name=L"bOoT";boot[0].name=L"bootAa64.eFi";boot[0].kind=0;}
 int main(void){EFI_BOOT_MANAGER_LOAD_OPTION o;
  reset();assert(J413NextEfiOption(&o)==0&&!wcscmp(o.Description,L"\\eFi\\bOoT\\bootAa64.eFi"));
  assert(J413NextEfiOption(&o)==1&&directory_reads>=3&&opens==closes&&!allocations&&!other_opens);

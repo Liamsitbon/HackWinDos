@@ -7,6 +7,8 @@ Priority orders investigation for Windows on the 13-inch M2 Air. PU preserves co
 
 [Platform research and source references](PLATFORM.md) · [WDK project index](WDK-PROJECTS.md) · [Rosetta and x86Support](ROSETTA.md)
 
+[Boot Kernel Collection internals](KC-INTERNALS.md) · [USB and hardware stacks](HARDWARE-STACKS.md)
+
 ## P0 · Windows boot and platform contracts (28)
 
 - [IONVMeFamily.kext](P0/IONVMeFamily.kext-5bf4f62c89d0.md) · boot-storage

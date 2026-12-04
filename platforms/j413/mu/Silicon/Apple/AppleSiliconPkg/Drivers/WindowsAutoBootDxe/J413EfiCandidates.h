@@ -14,6 +14,8 @@ typedef struct J413_EFI_CANDIDATE {
 } J413_EFI_CANDIDATE;
 STATIC J413_EFI_CANDIDATE *mEfiHead, *mEfiTail;
 STATIC UINTN mEfiCount;
+STATIC EFI_HANDLE mEfiOffered[J413_EFI_MAX_CANDIDATES];
+STATIC UINTN mEfiOfferedCount;
 #endif
 
 STATIC CHAR16 J413EfiFold(CHAR16 C) { return C >= L'A' && C <= L'Z' ? C + (L'a' - L'A') : C; }
@@ -128,7 +130,7 @@ STATIC BOOLEAN J413EfiApplication(EFI_FILE_PROTOCOL *Root, CHAR16 *Path) {
 #ifndef J413_DIRECT_SETUP_ONLY
 STATIC VOID J413EfiQueue(EFI_HANDLE Handle, EFI_FILE_PROTOCOL *Root, CHAR16 *Path) {
   J413_EFI_CANDIDATE *Item;
-  if (mEfiCount >= J413_EFI_MAX_CANDIDATES || StrLen(Path) >= J413_EFI_MAX_PATH) return;
+  if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES || StrLen(Path) >= J413_EFI_MAX_PATH) return;
   for (Item = mEfiHead; Item != NULL; Item = Item->Next) {
     if (Item->Handle == Handle && J413EfiSamePath(Item->Path, Path)) return;
   }
@@ -141,6 +143,13 @@ STATIC VOID J413EfiQueue(EFI_HANDLE Handle, EFI_FILE_PROTOCOL *Root, CHAR16 *Pat
   mEfiTail = Item;
   mEfiCount++;
   Print(L"UEFI EFI: found %s\r\n", Path);
+}
+
+STATIC BOOLEAN J413EfiWasOffered(EFI_HANDLE Handle) {
+  for (UINTN Index = 0; Index < mEfiOfferedCount; Index++) {
+    if (mEfiOffered[Index] == Handle) return TRUE;
+  }
+  return FALSE;
 }
 
 STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
@@ -162,6 +171,8 @@ STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
       EFI_HANDLE Usb = NULL;
       if (Remaining == NULL || EFI_ERROR(gBS->LocateDevicePath(&gEfiUsbIoProtocolGuid, &Remaining, &Usb))) continue;
 #endif
+      if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) break;
+      if (J413EfiWasOffered(Handles[Index])) continue;
       Status = gBS->HandleProtocol(Handles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
       if (EFI_ERROR(Status) || Fs == NULL) continue;
       Status = Fs->OpenVolume(Fs, &Root);
@@ -170,13 +181,15 @@ STATIC EFI_STATUS J413NextEfiOption(EFI_BOOT_MANAGER_LOAD_OPTION *Option) {
       Root->Close(Root);
     }
     if (Handles != NULL) FreePool(Handles);
-    if (mEfiCount >= J413_EFI_MAX_CANDIDATES) Print(L"UEFI EFI: candidate limit reached\r\n");
+    if (mEfiOfferedCount + mEfiCount >= J413_EFI_MAX_CANDIDATES) Print(L"UEFI EFI: candidate limit reached\r\n");
     Print(L"UEFI EFI: discovered %u BOOTAA64.EFI candidates\r\n", mEfiCount);
   }
   while (mEfiHead != NULL) {
     J413_EFI_CANDIDATE *Item = mEfiHead;
     EFI_DEVICE_PATH_PROTOCOL *Path;
     mEfiHead = Item->Next;
+    mEfiCount--;
+    mEfiOffered[mEfiOfferedCount++] = Item->Handle;
     if (mEfiHead == NULL) mEfiTail = NULL;
     Path = FileDevicePath(Item->Handle, Item->Path);
     Status = Path == NULL ? EFI_OUT_OF_RESOURCES :
