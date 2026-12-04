@@ -1,4 +1,28 @@
-# Re-create the measured J413 internal UEFI environment
+# J413 UEFI environment and installation media
+
+## External Windows Setup media
+
+Use a freshly allocated FAT32 USB partition and the mounted Microsoft ARM64
+ISO. Keep the disk's existing volumes in place. Identify the new FAT32 volume's
+GPT partition UUID with `diskutil info` before staging.
+
+```sh
+python3 tools/j413_setup_bundle.py --usb-media --source /path/to/mounted/ARM64-ISO \
+    --volume /Volumes/WINSETUP --partition-uuid <WINSETUP-PARTUUID> --apply
+```
+
+The tool validates that the volume is FAT32 on external USB storage. It checks
+both WIMs, splits the installation image for FAT32, and makes
+`EFI/BOOT/BOOTAA64.EFI` available once the Setup files are in place. USB
+discovery uses the EFI application's exact standard path; it does not require
+rebinding the firmware's internal fallback UUID to the USB partition.
+
+Apple Silicon starts through the internal Asahi UEFI-only stub and its system
+ESP. Stage and verify USB Setup separately. A blank partition for the
+installed operating system may be prepared, but Windows media presence says
+nothing about eligibility for installation onto a USB disk.
+
+## Measured internal provisioning profile
 
 The operator explicitly requested proceeding with a real boot environment after
 the former Asahi/UEFI installation was deleted. This script is a bounded profile

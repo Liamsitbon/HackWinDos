@@ -11,12 +11,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.check_j413_setup import inspect
+from tools.check_j413_setup import PATHS, inspect
 from tools.verify_install_image import verify
 from tools.package_j413_drivers import audit as driver_audit
 
@@ -93,20 +94,30 @@ def stage(source, target, firmware, manifest, identity, runner=wim, include_boot
     contract = manifest.get('direct_setup', {})
     if identity != contract.get('partition_uuid') or contract.get('mode') != 'single-gpt-volume':
         raise ValueError('Firmware is bound to another Setup partition; configure and rebuild for this exact UUID')
+    return stage_payload(source, target, identity, runner, firmware=firmware,
+                         manifest=manifest, include_bootstrap=include_bootstrap)
+
+
+def stage_payload(source, target, identity, runner=wim, *, firmware=None,
+                  manifest=None, include_bootstrap=False):
+    identity = str(uuid.UUID(identity)).upper()
     if (source.resolve().is_relative_to(target.resolve()) or
             target.resolve().is_relative_to(source.resolve())):
         raise ValueError('Source and destination must differ')
     if inspect(source)['errors'] or not (source/'sources/install.wim').is_file() or not (source/'setup.exe').is_file():
         raise ValueError('Source must be complete ARM64 Setup media with install.wim')
-    if list((target/'sources').glob('install*.swm')):
-        raise ValueError('Split WIM output already exists; preserve it and use a fresh destination')
     images = {'boot.wim': arm64_images(source/'sources/boot.wim', runner),
               'install.wim': arm64_images(source/'sources/install.wim', runner)}
-    files = [(source/relative, target/relative) for relative in source_files(source)]
+    files = [(source/relative, target/relative) for relative in source_files(source)
+             if relative.as_posix().casefold() != PATHS[0]]
+    loader = (source/PATHS[0], target/PATHS[0])
+    files.append(loader)
     if include_bootstrap:
         files += [(firmware/'boot.bin', target/'m1n1/boot.bin'),
                   (firmware/'J413_EFI.fd', target/'m1n1/J413_EFI.fd')]
-    needed = (source/'sources/install.wim').stat().st_size + 64*1024*1024
+    # Keep the verified temporary split while exclusively copying its parts to
+    # their final names. A failed split never exposes incomplete install media.
+    needed = 2 * (source/'sources/install.wim').stat().st_size + 256*1024*1024
     for src, dst in files:
         if not src.is_file():
             raise ValueError('Missing source: '+str(src))
@@ -119,66 +130,103 @@ def stage(source, target, firmware, manifest, identity, runner=wim, include_boot
             needed += src.stat().st_size
     if shutil.disk_usage(target).free < needed:
         raise ValueError('Insufficient space for the complete single-volume installer')
-    for src, dst in files:
-        copy_checked(src, dst)
-    (target/'sources').mkdir(exist_ok=True)
-    runner(['split', source/'sources/install.wim', target/'sources/install.swm', '3800'])
-    parts = sorted((target/'sources').glob('install*.swm'))
-    if not parts or any(part.stat().st_size > 0xffffffff for part in parts):
-        raise ValueError('Split WIM output is absent or exceeds FAT32 limits')
-    runner(['verify', target/'sources/install.swm', '--ref='+str(target/'sources/install*.swm')])
-    runner(['verify', target/'sources/boot.wim'])
+    sources = target/'sources'
+    sources.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.j413-split-', dir=sources) as staging:
+        temporary = Path(staging)
+        runner(['split', source/'sources/install.wim', temporary/'install.swm', '3800'])
+        split = sorted(temporary.glob('install*.swm'))
+        if not split or any(part.stat().st_size > 0xffffffff for part in split):
+            raise ValueError('Split WIM output is absent or exceeds FAT32 limits')
+        existing = {part.name for part in sources.glob('install*.swm')}
+        unexpected = existing.difference(part.name for part in split)
+        if unexpected:
+            raise ValueError('Unexpected split WIM parts already exist: '+', '.join(sorted(unexpected)))
+        for part in split:
+            destination = sources/part.name
+            if destination.exists() and sha(part) != sha(destination):
+                raise ValueError('Existing target differs: '+str(destination))
+        runner(['verify', temporary/'install.swm', '--ref='+str(temporary/'install*.swm')])
+        runner(['verify', source/'sources/boot.wim'])
+        for part in split:
+            copy_checked(part, sources/part.name)
+        for src, dst in files:
+            if dst != loader[1]:
+                copy_checked(src, dst)
+        copy_checked(*loader)
+        parts = [sources/part.name for part in split]
     result = inspect(target)
     if result['errors']:
         raise ValueError('Destination boot preflight failed: '+str(result['errors']))
     report = {
         'format_version': 1, 'created_utc': datetime.now(timezone.utc).isoformat(),
-        'platform': 'j413', 'mode': 'same-volume-windows-setup', 'partition_uuid': identity,
+        'platform': 'j413', 'mode': 'usb-windows-setup' if firmware is None else 'same-volume-windows-setup',
+        'partition_uuid': identity,
         'native_boot_qualified': False, 'images': images, 'firmware_manifest': manifest,
         'includes_bootstrap': include_bootstrap,
         'files': {str(dst.relative_to(target)): {'size': dst.stat().st_size, 'sha256': sha(dst)} for _, dst in files},
         'split_install_images': {part.name: {'size': part.stat().st_size, 'sha256': sha(part)} for part in parts},
         'source_install_wim_sha256': sha(source/'sources/install.wim'),
         'driver_status': driver_audit(ROOT/'dist/j413-driver-build'),
-        'qualification': 'Files, ARM64 WIM metadata, WIM integrity and fixed target verified; native boot and custom drivers unqualified',
+        'qualification': 'Files, ARM64 WIM metadata and WIM integrity verified; native boot and custom drivers unqualified',
     }
     records = target/'J413Setup'; records.mkdir(exist_ok=True)
     (records/'MEDIA.json').write_text(json.dumps(report, indent=2)+'\n')
-    shutil.copyfile(firmware/'MANIFEST.json', records/'FIRMWARE-MANIFEST.json')
+    if firmware is not None:
+        shutil.copyfile(firmware/'MANIFEST.json', records/'FIRMWARE-MANIFEST.json')
     return report
+
+
+def target_info(volume, identity, external_usb):
+    info = plistlib.loads(subprocess.check_output(['diskutil', 'info', '-plist', str(volume)]))
+    if (info.get('DiskUUID', '').upper() != identity or
+            info.get('FilesystemName') != 'MS-DOS FAT32' or
+            not info.get('MountPoint') or Path(info['MountPoint']).resolve() != volume.resolve()):
+        raise ValueError('Target UUID, FAT32 filesystem or mount point mismatch')
+    if external_usb and (info.get('Internal') is not False or info.get('BusProtocol') != 'USB'):
+        raise ValueError('USB Setup requires an external USB partition')
+    return info
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--volume', type=Path, required=True)
+    parser.add_argument('--usb-media', action='store_true',
+                        help='prepare external USB Setup for the USB-first selector')
     parser.add_argument('--partition-uuid', required=True)
     parser.add_argument('--firmware', type=Path, default=ROOT/'dist/j413/boot-experiment')
     parser.add_argument('--without-bootstrap', action='store_true', help='preserve an existing bootstrap for a later separate pinned install')
     parser.add_argument('--apply', action='store_true', help='copy files to the explicitly identified FAT volume; never format')
     args = parser.parse_args()
     identity = str(uuid.UUID(args.partition_uuid)).upper()
-    manifest = verify(args.firmware/'boot.bin')
-    info = plistlib.loads(subprocess.check_output(['diskutil', 'info', '-plist', str(args.volume)]))
-    if (info.get('DiskUUID', '').upper() != identity or info.get('FilesystemType') != 'msdos' or
-            Path(info.get('MountPoint', '')).resolve() != args.volume.resolve()):
-        raise ValueError('Target UUID, FAT filesystem or mount point mismatch')
-    if manifest.get('direct_setup', {}).get('partition_uuid') != identity:
-        raise ValueError('The candidate is bound to another volume UUID')
+    target_info(args.volume, identity, args.usb_media)
+    manifest = None
+    if not args.usb_media:
+        manifest = verify(args.firmware/'boot.bin')
+        if manifest.get('direct_setup', {}).get('partition_uuid') != identity:
+            raise ValueError('The candidate is bound to another volume UUID')
     if not args.apply:
-        print('Target and firmware binding verified. Use --apply to stage files; no files changed.')
+        print('Target identity verified. Use --apply to stage Setup files.')
         return
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     exp = 'EXP-'+stamp+'-DIRECT-SETUP-'+uuid.uuid4().hex[:8]
     ledger = ROOT/'investigation/EXPERIMENTS.md'
-    record = ('\n\n## '+exp+' — same-volume Setup staging\n\nBefore '+datetime.now(timezone.utc).isoformat()+
-        ': target '+str(args.volume)+' PARTUUID '+identity+'; firmware SHA256 '+sha(args.firmware/'boot.bin')+
-        '; manifest '+str(args.firmware/'MANIFEST.json')+'; command '+repr(sys.argv)+
-        '. Existing different files are rejected before copy; original source and internal partition layout are preserved. '
-        'Expected checkpoint complete hashed ARM64 FAT32 Setup plus firmware on one volume; no launch.\n')
+    profile = 'USB Windows Setup' if args.usb_media else (
+        'same-volume Setup; boot.bin SHA-256 '+sha(args.firmware/'boot.bin')
+        +'; manifest '+str(args.firmware/'MANIFEST.json')
+    )
+    record = ('\n\n## '+exp+' — Windows Setup staging\n\nBefore '+datetime.now(timezone.utc).isoformat()+
+        ': target '+str(args.volume)+' PARTUUID '+identity+'; '+profile+'; command '+repr(sys.argv)+
+        '. Expected checkpoint: complete verified ARM64 FAT32 Setup; no hardware launch.\n')
     with ledger.open('a') as stream: stream.write(record)
     try:
-        report = stage(args.source,args.volume,args.firmware,manifest,identity,include_bootstrap=not args.without_bootstrap)
+        target_info(args.volume, identity, args.usb_media)
+        if args.usb_media:
+            report = stage_payload(args.source, args.volume, identity)
+        else:
+            report = stage(args.source, args.volume, args.firmware, manifest, identity,
+                           include_bootstrap=not args.without_bootstrap)
         with ledger.open('a') as stream:
             stream.write('\nAfter '+datetime.now(timezone.utc).isoformat()+', '+exp+': staged and hash/WIM verified; MEDIA.json '+str(args.volume/'J413Setup/MEDIA.json')+
                          '; verdict implemented; no native boot phases, stop code, CPU/IRQ/timer/input/storage/network liveness or reboot.\n')

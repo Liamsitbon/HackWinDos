@@ -93,3 +93,24 @@ class SetupBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'symlinks'):self.perform()
         with self.assertRaisesRegex(ValueError,'must differ'):
             bundle.stage(self.source,self.source,self.firmware,self.manifest,self.identity,runner=self.wim)
+
+    def test_usb_media_needs_no_bootstrap_or_internal_partition_binding(self):
+        result = bundle.stage_payload(self.source, self.target, self.identity, runner=self.wim)
+        self.assertFalse((self.target/'m1n1').exists())
+        self.assertFalse((self.target/'J413Setup/FIRMWARE-MANIFEST.json').exists())
+        self.assertTrue((self.target/'sources/install.swm').is_file())
+        self.assertEqual(result['mode'], 'usb-windows-setup')
+        self.assertEqual(result['partition_uuid'], self.identity)
+
+    def test_split_verification_failure_leaves_no_published_loader_or_split_parts(self):
+        def bad_split(arguments):
+            if arguments[0] == 'verify':
+                raise ValueError('split verification failed')
+            return self.wim(arguments)
+
+        with self.assertRaisesRegex(ValueError, 'split verification failed'):
+            bundle.stage_payload(self.source, self.target, self.identity, runner=bad_split)
+        self.assertFalse((self.target/'efi').exists())
+        self.assertEqual(list((self.target/'sources').iterdir()), [])
+        result = bundle.stage_payload(self.source, self.target, self.identity, runner=self.wim)
+        self.assertEqual(result['mode'], 'usb-windows-setup')
