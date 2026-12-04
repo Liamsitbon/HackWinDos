@@ -79,3 +79,24 @@ MANIFEST וסקריפטי Windows, בתיקייה פרטית חדשה. הוא מ
 - https://github.com/aurora-silicon/Windows-driver-samples/tree/34c8e967f0fc9bac4febbad50e1999d0d8f5923f
 - https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/add-and-remove-drivers-to-an-offline-windows-image
 - https://learn.microsoft.com/en-us/troubleshoot/windows-client/setup-upgrade-and-drivers/limitations-dollar-sign-winpedriver-dollar-sign
+
+
+## בדיקת דרייברי USB ב־Windows Setup
+
+מתוך תיקיית הפרויקט ב־macOS, הריצו את הבדיקה עם `wimlib-imagex` מותקן.
+
+```sh
+python3 tools/package_j413_drivers.py --audit --setup-wim /Volumes/WINSETUP/sources/boot.wim
+```
+
+ברירת המחדל היא תמונת Setup באינדקס 2. הדוח מזהה את קובצי
+`USBXHCI`, `UCX01000`, `USBHUB3`, `USBSTOR` ו־`UASPStor`,
+בודק כותרות ARM64 ומוודא שב־`usbxhci.inf` יש התאמת ARM64 ל־`ACPI\PNP0D15`.
+הקבצים נשלפים לתיקייה זמנית לצורך הבדיקה. הדוח משאיר את בדיקת החתימות
+וההפעלה הפיזית לשלבים הבאים.
+
+ב־Windows, `UsbBindings` בדוח `collect-j413-runtime.ps1` מציג את שירות
+הדרייבר ואת קוד התקלה של Plug and Play עבור הבקר, הרכזת והאחסון. כך אפשר
+לבדוק אם הבקר `PNP0D15` הופיע גם כאשר Windows טרם שייך לו שירות.
+[דרייברי USB של Microsoft](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-3-0-driver-stack-architecture)
+· [Win32_PnPEntity](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity)

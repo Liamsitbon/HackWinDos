@@ -17,10 +17,18 @@ param([string]$Root)
 $ErrorActionPreference = 'Stop'
 $env:OS = 'Windows_NT'
 function Get-CimInstance {
-    param($ClassName)
+    param($ClassName, $Filter)
     switch ($ClassName) {
         'Win32_Processor' {
             [pscustomobject]@{ Architecture = 12; NumberOfCores = 8; NumberOfLogicalProcessors = 8 }
+        }
+        'Win32_PnPEntity' {
+            if ($Filter -ne 'Present = TRUE') { throw 'expected current device inventory' }
+            [pscustomobject]@{ PNPDeviceID = 'ACPI\PNP0D15\private-id'; Service = $null; ConfigManagerErrorCode = 28 }
+            [pscustomobject]@{ PNPDeviceID = 'USB\ROOT_HUB30\private-id'; Service = 'USBHUB3'; ConfigManagerErrorCode = 0 }
+            [pscustomobject]@{ PNPDeviceID = 'USB\VID_FAKE\private-id'; Service = 'UASPStor'; ConfigManagerErrorCode = 10 }
+            [pscustomobject]@{ PNPDeviceID = 'USB\VID_FAKE\private-id'; Service = 'USBSTOR'; ConfigManagerErrorCode = 0 }
+            [pscustomobject]@{ PNPDeviceID = 'PCI\private-id'; Service = 'irrelevant'; ConfigManagerErrorCode = 0 }
         }
         'Win32_PnPSignedDriver' {
             [pscustomobject]@{ DeviceName = 'Test'; DeviceClass = 'NET'; IsSigned = $true; DeviceID = 'private-id' }
@@ -45,6 +53,13 @@ $text = Get-Content -Raw $outputPath
 $report = $text | ConvertFrom-Json
 if ($report.Processors.Result[0].NumberOfLogicalProcessors -ne 8 -or
     $report.DeviceDrivers.Result.Count -ne 1 -or !$report.DeviceDrivers.Result[0].IsSigned -or
+    $report.UsbBindings.Result.Count -ne 4 -or
+    $report.UsbBindings.Result[0].Role -ne 'ACPI PNP0D15 controller' -or
+    $report.UsbBindings.Result[0].ProblemCode -ne 28 -or
+    $report.UsbBindings.Result[1].Role -ne 'USB hub' -or
+    $report.UsbBindings.Result[2].Role -ne 'UASP storage' -or
+    $report.UsbBindings.Result[2].ProblemCode -ne 10 -or
+    $report.UsbBindings.Result[3].Role -ne 'Bulk-Only storage' -or
     $report.Volumes.Result[0].FileSystem -ne 'NTFS' -or $text -match 'private-id') {
     throw 'hardware evidence fields did not match the fixture'
 }
@@ -52,7 +67,7 @@ $env:J413_TEST_FAIL_VOLUME = '1'
 & $collector -OutputPath $outputPath
 $report = Get-Content -Raw $outputPath | ConvertFrom-Json
 if ($report.Volumes.Status -ne 'unavailable' -or $report.Volumes.Error -ne 'mock volume failure' -or
-    $report.Processors.Status -ne 'queried' -or $report.DeviceDrivers.Status -ne 'queried') {
+    $report.UsbBindings.Status -ne 'queried' -or $report.Processors.Status -ne 'queried' -or $report.DeviceDrivers.Status -ne 'queried') {
     throw 'an unavailable volume query suppressed independent evidence'
 }
 ''')

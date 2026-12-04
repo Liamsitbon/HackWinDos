@@ -27,6 +27,34 @@ function Get-PowerReport {
     $lines
 }
 
+function Get-UsbBindings {
+    Get-CimInstance -ClassName Win32_PnPEntity -Filter 'Present = TRUE' | ForEach-Object {
+        $role = switch -Regex ($_.Service) {
+            '^USBXHCI$' { 'xHCI controller' }
+            '^USBHUB3$' { 'USB hub' }
+            '^USBSTOR$' { 'Bulk-Only storage' }
+            '^UASPStor$' { 'UASP storage' }
+        }
+        $isAppleController = $_.PNPDeviceID -match '^ACPI\\PNP0D15\\' -or
+            @($_.HardwareID) -contains 'ACPI\PNP0D15' -or
+            @($_.HardwareID) -contains 'ACPI\VEN_PNP&DEV_0D15'
+        if ($isAppleController) {
+            $role = 'ACPI PNP0D15 controller'
+        } elseif (!$role -and ($_.PNPClass -in @('USB', 'USBDevice') -or $_.PNPDeviceID -match '^USB\\')) {
+            $role = 'USB device'
+        }
+        if ($role) {
+            [pscustomobject]@{
+                Role = $role
+                Class = $_.PNPClass
+                Service = $_.Service
+                Status = $_.Status
+                ProblemCode = $_.ConfigManagerErrorCode
+            }
+        }
+    }
+}
+
 if ($env:OS -ne 'Windows_NT') {
     throw 'Run this evidence collector on the installed Windows system.'
 }
@@ -58,6 +86,7 @@ $report = [ordered]@{
             )
         } | Select-Object Class, FriendlyName, Status, Problem
     }
+    UsbBindings = Get-EvidenceSection { Get-UsbBindings }
     NetworkAdapters = Get-EvidenceSection {
         Get-NetAdapter | Select-Object InterfaceDescription, Status, LinkSpeed, HardwareInterface
     }

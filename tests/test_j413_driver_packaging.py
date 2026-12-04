@@ -35,6 +35,37 @@ class DriverPackagingTests(unittest.TestCase):
         (path/(name+'.cat')).write_bytes(b'test fixture, not a signed catalog')
         return path
 
+    @unittest.skipUnless(shutil.which('wimlib-imagex'), 'wimlib-imagex unavailable')
+    def test_setup_usb_audit_matches_real_wim_paths_headers_and_inf(self):
+        fixture = self.fixture()
+        source = self.root / 'setup'
+        drivers_dir = source / 'Windows/System32/drivers'
+        inf_dir = source / 'Windows/INF'
+        drivers_dir.mkdir(parents=True)
+        inf_dir.mkdir(parents=True)
+        for name in drivers.USB_SETUP_DRIVERS:
+            shutil.copyfile(fixture / 'AppleDockChannel.sys', drivers_dir / name.upper())
+        (inf_dir / 'UsbXhci.inf').write_text(
+            (fixture / 'AppleDockChannel.inf').read_text().replace('APPL0008', 'PNP0D15')
+        )
+        wim = self.root / 'boot.wim'
+        subprocess.run(['wimlib-imagex', 'capture', str(source), str(wim), 'Test', '--compress=none'],
+                       check=True, capture_output=True)
+        original = drivers.sha(wim)
+        report = drivers.audit_setup_usb(wim, 1)
+        self.assertTrue(report['usb_stack_headers_verified'])
+        self.assertTrue(report['xhci_inf_matches_acpi_pnp0d15'])
+        self.assertEqual(drivers.sha(wim), original)
+        (drivers_dir / 'USBSTOR.SYS').unlink()
+        (drivers_dir / 'UASPSTOR.SYS').write_bytes(b'bad header')
+        partial_wim = self.root / 'partial.wim'
+        subprocess.run(['wimlib-imagex', 'capture', str(source), str(partial_wim), 'Test', '--compress=none'],
+                       check=True, capture_output=True)
+        partial = drivers.audit_setup_usb(partial_wim, 1)
+        self.assertFalse(partial['usb_stack_headers_verified'])
+        self.assertFalse(partial['files']['usbstor.sys']['present'])
+        self.assertFalse(partial['files']['uaspstor.sys']['native_arm64_driver'])
+
     def test_inf_only_is_not_a_package_and_does_not_mutate_output(self):
         path = self.fixture()
         (path/'AppleDockChannel.sys').unlink()

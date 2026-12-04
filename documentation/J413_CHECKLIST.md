@@ -13,6 +13,8 @@ Windows build when they affect the result.
 - [x] Recover the autonomous loader checkpoint from the same ESP. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
 - [x] Verify the exact local bootstrap and ESP selection in an installer dry run. [EXP-079](../investigation/EXPERIMENTS.md#exp-20261204-j413-079--bounded-type-c-controller-commands)
 - [x] Exercise the UEFI menu's 30-second timeout, no-console-input path, numbered USB selection, internal selection and rescan in the host harness. [EXP-083](J413_EFI_LOG.md#timed-uefi-boot-menu-exp-083)
+- [x] Add a second USB filesystem, remove the selected drive and simulate an enumeration failure in the firmware harness. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
+- [ ] Confirm the menu updates on J413 when a second bootable volume appears or disappears.
 - [ ] Verify the menu displays and accepts input on the physical J413.
 - [ ] Verify the menu continues to USB-first automatic boot after 30 seconds on J413.
 - [ ] Confirm exact installed image identity after a new native attempt.
@@ -51,6 +53,8 @@ Windows build when they affect the result.
 - [x] Compare both split Windows install files by size and SHA-256. [EXP-080](../investigation/EXPERIMENTS.md#exp-20261204-j413-080--checklists-setup-byte-verification-and-runtime-evidence)
 - [x] Verify tests reject a payload mutation with intact headers and missing or unsafe split image entries. [EXP-080](../investigation/EXPERIMENTS.md#exp-20261204-j413-080--checklists-setup-byte-verification-and-runtime-evidence)
 - [x] Replay the saved m1n1 report in short-summary mode. [EXP-080](../investigation/EXPERIMENTS.md#exp-20261204-j413-080--checklists-setup-byte-verification-and-runtime-evidence)
+- [x] Inspect the Windows Setup WIM and verify the native ARM64 xHCI, UCX, hub, BOT and UASP binary headers. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
+- [x] Confirm the Windows Setup xHCI INF has an ARM64 model for the J413 ACPI ID `PNP0D15`. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
 - [ ] Verify Setup media is accessible from within native WinPE.
 - [ ] Compare Setup source and Windows target after completing the install.
 - [ ] Verify native read-only APFS access against a designated image.
@@ -62,6 +66,10 @@ Its checks apply to the mounted volume and its recorded manifest.
 ## Windows runtime and drivers
 
 - [x] Exercise reporting of CPU topology, driver signatures and filesystems using mocked Windows providers. [EXP-080](../investigation/EXPERIMENTS.md#exp-20261204-j413-080--checklists-setup-byte-verification-and-runtime-evidence)
+- [x] Exercise the Windows USB collector with unbound xHCI, working hub, storage service and PnP error fixtures. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
+- [ ] Verify that native Windows enumerates `PNP0D15` with the `USBXHCI` service and Config Manager code 0.
+- [ ] Verify Windows reports the USB hub and the SanDisk storage transport, then confirm real read I/O.
+- [ ] Confirm the Windows USB state after disconnect, reconnect and wake.
 - [ ] Collect the first real Windows runtime JSON on J413.
 - [ ] Confirm Windows sees eight logical processors and validate interrupt/timer activity under load.
 - [ ] Verify the ARM64 driver package list and resolve PnP errors.

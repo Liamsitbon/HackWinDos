@@ -23,7 +23,7 @@ and physical acceptance evidence.
 | --- | --- | --- |
 | Boot the Asahi stub and fork's no-proxy payload to Mu | **Passed** for the photographed run. Mu executed its Windows boot selector after the owner installed the diagnostic binary. | Reach Mu from the HackWinDos startup entry without an interactive proxy. |
 | Windows Setup from the SanDisk on USB1 | **Failed**. UsbBus bound, but the final USB1 xHCI snapshot showed both root ports disconnected. macOS enumerates the same SSD on USB1. | EFI sees a connected port, then USB I/O, USB-backed Block I/O, FAT and the ARM64 loader. Windows enters Setup and reads the source media. |
-| UEFI boot menu and 30-second automatic choice | **Partial**. Host tests cover detected USB loaders, rescan, internal storage selection and automatic boot with no keyboard. | Observe the menu, target labels and no-input countdown on J413. Verify USB and internal targets using the physical device. |
+| UEFI boot menu and 30-second automatic choice | **Partial**. Host tests cover live USB additions and removals, rescan, internal selection and automatic boot without keyboard input. | Observe the menu, target labels and no-input countdown on J413. Verify USB and internal targets using the physical device. |
 | Boot eligible EFI files from available filesystems | **Partial**. The USB stage scans suitable USB-backed filesystems for the case-insensitive ARM64 fallback path. A known fixed-volume Setup fallback is separate. General arbitrary EFI entry selection remains open. | Offer bootable ARM64 EFI applications from supported visible volumes without requiring a working input device for default boot. |
 | Preserve the external SSD and existing setup/install partitions | **Passed** for this diagnostic work. Windows source remains on `WINSETUP` and the existing destination on `WINTARGET`. | Both partitions and existing files remain readable after each firmware update. |
 | Persistent boot diagnostics readable from macOS | **Partial**. Both m1n1 logs persisted and were read back on J413 in EXP-078. The EFI phase log is still missing. | Compare the independently recovered bootstrap, loader and UEFI checkpoints after the next unsuccessful boot. |
@@ -45,8 +45,8 @@ and physical acceptance evidence.
 ### Driver verification on Windows
 
 After Setup succeeds, run `./scripts/collect-j413-runtime.ps1 -OutputPath ./j413-runtime.json` on Windows to
-record PnP enumeration, driver signatures, CPU topology, network, sound, battery,
-display, disks, filesystems, wake-armed devices and current power requests. The report is local. The functional tests
+record PnP enumeration, driver signatures, USB bindings, CPU topology, network,
+sound, battery, display, disks, filesystems, wake-armed devices and current power requests. The report is local. The functional tests
 in the table still require exercising each device. WiFiCx/NDIS, the Windows
 Bluetooth stack and ACX define distinct integration boundaries.
 
@@ -143,7 +143,9 @@ stability, then optional devices and applications.
 | Read back the UEFI phase log after a failed USB boot | **Failed** in the recorded attempt. Verify a new phase record is readable after UEFI exits. |
 | CD3217 command recovery | **Partial**. The J413 boot profile now rejects a busy command slot, times out a command that never completes, and reports a failed power-up. Host tests pass. Verify the surrounding USB link and boot checkpoints on the Mac. |
 | CD3217 attach timing | **Passed** for the two m1n1 checkpoints in EXP-082. USB1 changed from detached to attached in host/source roles. Correlating these readings with UEFI xHCI on the same attempt remains open. |
-| USB filesystem discovery with two drives attached | **Open**. Verify both independently, including unplug and rediscovery before a loader is selected. |
+| USB filesystem discovery with two drives attached | **Partial**. Host tests add a second volume with the first already visible, prune removed entries, and preserve the list across a temporary enumeration error. Verify both devices on the Mac. |
+| Windows Setup inbox USB stack | **Passed** for the offline audit of WinPE image 2 on WINSETUP. Five ARM64 USB driver headers passed and the xHCI INF has an ARM64 model for `PNP0D15`. |
+| Windows USB driver binding | **Partial**. The runtime collector reports Config Manager problem codes and the services reported for the controller, hub and storage. Run it after native Setup or desktop boots and confirm read I/O. |
 | Warm restart versus cold USB negotiation | **Open**. Compare controller attachment, orientation and role after each power transition. |
 | Hub, dock and integrated USB device removal | **Open**. Verify that removing one branch preserves independent devices. |
 | NVMe and USB volume stable identity after resume | **Open**. Compare the same test volume before sleep and after wake and verify its contents. |
@@ -159,6 +161,10 @@ stability, then optional devices and applications.
 | USB-C audio adapters and dual-role docks | **Open**. Test ordinary playback, recording and independent disconnect and resume. |
 
 ## Request log
+
+- **2026-12-04, USB and driver follow-up** — Continue J413 driver work,
+  prioritize USB, and add specific progress boxes for Setup, firmware and
+  Windows driver binding. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
 
 - **2026-12-04, task lists** — Add visible GitHub checkboxes and work on
   the pending USB media and Windows runtime verification steps.
