@@ -8,7 +8,7 @@ class BdsSelectorTests(unittest.TestCase):
 
     def test_usb_candidates_precede_nvme_and_internal_setup_is_tried_once(self):
         src = (discovery.ROOT / 'mu/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAutoBootDxe.c').read_text()
-        start = src.index('STATIC EFI_STATUS EFIAPI GetJ413SetupOption(')
+        start = src.index('STATIC EFI_STATUS J413TryInternalSetup(')
         end = src.index('STATIC J413_WINDOWS_SETUP mSetup', start)
         prelude = discovery.PRELUDE.replace(
             '*out=&filesystems[(uintptr_t)h-1];',
@@ -35,7 +35,7 @@ static EFI_STATUS locate_device_path(int *guid,EFI_DEVICE_PATH_PROTOCOL **path,E
 #define EFIAPI
 #define OUT
 #define EFI_INVALID_PARAMETER 4
-static BOOLEAN mUsbStarted, mUsbRefreshedAfterReturn, mInternalTried;
+static BOOLEAN mUsbStarted, mUsbRefreshedAfterReturn, mInternalTried, mOptionsExhausted;
 static int connects, inventories, nvme_connections, internal_picks, nvme_status, waits, failure_screens, choose_internal;
 static int mJ413DirectSetupGuid;
 static EFI_STATUS J413ConnectBootNvme(const int *target){
@@ -64,7 +64,7 @@ static EFI_STATUS locate_protocol(int *guid,void *key,void **out){assert(guid==&
 '''+src[start:end]+r'''
 static void reset(void){
  assert(!allocations&&opens==closes);
- mUsbStarted=mUsbRefreshedAfterReturn=mInternalTried=mEfiScanned=FALSE;
+ mUsbStarted=mUsbRefreshedAfterReturn=mInternalTried=mOptionsExhausted=mEfiScanned=FALSE;
  mEfiCount=mEfiOfferedCount=0;mEfiHead=mEfiTail=NULL;
  scans=connects=inventories=waits=nvme_connections=internal_picks=failure_screens=nvme_status=0;
  filesystem_opens[0]=filesystem_opens[1]=0;choose_internal=0;usb_media=1;late_usb=0;boot[0].kind=0;
@@ -88,6 +88,12 @@ int main(void){
  reset();choose_internal=1;
  assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)1);
  assert(connects==1&&waits==1&&nvme_connections==1&&internal_picks==1&&!scans);
+ assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)2);
+ assert(GetJ413SetupOption(&option)==EFI_NOT_FOUND&&nvme_connections==1);
+ reset();choose_internal=1;nvme_status=EFI_NOT_FOUND;
+ assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)2);
+ assert(!failure_screens&&nvme_connections==1&&!internal_picks);
+ assert(GetJ413SetupOption(&option)==EFI_NOT_FOUND&&nvme_connections==1);
  reset();usb_media=0;
  assert(GetJ413SetupOption(&option)==EFI_SUCCESS&&option.Handle==(void*)1);
  assert(!filesystem_opens[0]&&!filesystem_opens[1]&&nvme_connections==1&&internal_picks==1);

@@ -140,7 +140,7 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
      return FALSE;
    }
  
-@@ -257,8 +311,76 @@
+@@ -257,8 +311,88 @@
      }
    }
  
@@ -159,12 +159,24 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
 +STATIC BOOLEAN mUsbStarted;
 +STATIC BOOLEAN mUsbRefreshedAfterReturn;
 +STATIC BOOLEAN mInternalTried;
++STATIC BOOLEAN mOptionsExhausted;
++
++STATIC EFI_STATUS J413TryInternalSetup(EFI_BOOT_MANAGER_LOAD_OPTION *Option)
++{
++  EFI_STATUS Status;
++  mInternalTried = TRUE;
++  Status = J413ConnectBootNvme(&mJ413DirectSetupGuid);
++  J413LogStatus("NVMe boot connection result", Status);
++  if (!EFI_ERROR(Status)) Status = J413NextDirectSetupOption(Option);
++  J413Checkpoint("Fixed-volume ARM64 selection result", Status);
++  return Status;
++}
 +
 +STATIC EFI_STATUS EFIAPI GetJ413SetupOption(OUT EFI_BOOT_MANAGER_LOAD_OPTION *Option)
 +{
 +  EFI_STATUS Status;
 +  if (Option == NULL) return EFI_INVALID_PARAMETER;
-+  if (mInternalTried) return EFI_NOT_FOUND;
++  if (mOptionsExhausted) return EFI_NOT_FOUND;
 +
 +  if (!mUsbStarted) {
 +    J413_USB_DART_READY *Ready = NULL;
@@ -185,7 +197,11 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
 +    J413UsbInventory();
 +    J413Checkpoint("USB boot connection result", Status);
 +    if (gST->ConOut != NULL) {
-+      if (J413BootMenu()) goto Internal;
++      if (J413BootMenu()) {
++        Status = J413TryInternalSetup(Option);
++        if (!EFI_ERROR(Status)) return Status;
++        Print(L"UEFI BOOT: Internal Setup unavailable (%r); trying USB\r\n", Status);
++      }
 +      Status = J413NextEfiOption(Option);
 +    } else {
 +      Status = J413WaitForBootOption(Option);
@@ -203,12 +219,8 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
 +  J413Checkpoint("USB ARM64 selection result", Status);
 +  if (!EFI_ERROR(Status)) return Status;
 +
-+Internal:
-+  mInternalTried = TRUE;
-+  Status = J413ConnectBootNvme(&mJ413DirectSetupGuid);
-+  J413LogStatus("NVMe boot connection result", Status);
-+  if (!EFI_ERROR(Status)) Status = J413NextDirectSetupOption(Option);
-+  J413Checkpoint("Fixed-volume ARM64 selection result", Status);
++  mOptionsExhausted = TRUE;
++  if (!mInternalTried) Status = J413TryInternalSetup(Option);
 +  if (EFI_ERROR(Status) && gST->ConOut != NULL) J413ShowUsbFailure(Status);
 +  return Status;
 +}
@@ -217,7 +229,7 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
  
  EFI_STATUS
  EFIAPI
-@@ -267,9 +389,18 @@
+@@ -267,9 +401,19 @@
    IN EFI_SYSTEM_TABLE  *SystemTable
    )
  {
@@ -230,13 +242,14 @@ diff --git a/Silicon/Apple/AppleSiliconPkg/Drivers/WindowsAutoBootDxe/WindowsAut
 +  mUsbStarted = FALSE;
 +  mUsbRefreshedAfterReturn = FALSE;
 +  mInternalTried = FALSE;
++  mOptionsExhausted = FALSE;
 +  return gBS->InstallProtocolInterface(&ImageHandle, &gJ413WindowsSetupProtocolGuid,
 +                                      EFI_NATIVE_INTERFACE, &mSetup);
 +#else
    mDriverImageHandle = ImageHandle;
    mWindowsStarted = FALSE;
  
-@@ -304,4 +435,5 @@
+@@ -304,4 +448,5 @@
                    );
    DEBUG ((DEBUG_ERROR, "WindowsAutoBootDxe: ReadyToBoot hook %r\n", Status));
    return Status;
