@@ -28,7 +28,8 @@ Windows build when they affect the result.
 - [x] Observe Mu binding UsbBus to the USB1 xHCI host. [EXP-076](J413_EFI_LOG.md#usb1-failure-photographed-after-the-early-log-build)
 - [x] Recover one early CD3217 connector and data status from m1n1. [EXP-078](J413_EFI_LOG.md#physical-readback-and-connector-timing-exp-078)
 - [x] Exercise the stuck-CD3217-command timeout in the host harness. [EXP-079](J413_EFI_LOG.md#controller-timeout-and-short-report-exp-079)
-- [ ] Compare the two CD3217 samples from the same cold native boot.
+- [x] Compare the two CD3217 samples from one native boot. CD3217 changed from detached to attached in host/source roles. [EXP-082](J413_EFI_LOG.md#attachment-observed-before-hypervisor-init-exp-082)
+- [ ] Capture xHCI root-port status on the same attempt as the confirmed CD3217 attachment.
 - [ ] See USB1 report a connected root port with the SSD already plugged in.
 - [ ] Confirm an attached USB SSD publishes USB I/O, then USB Block I/O.
 - [ ] Confirm the same disk publishes a FAT filesystem handle.

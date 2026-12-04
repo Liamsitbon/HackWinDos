@@ -183,3 +183,25 @@ The recorded attempt reported outer compressed size 0x12964c, matching the
 EXP-077 build among the three local candidates. The EXP-078 and EXP-079
 builds both report 0x129730. The second Type-C sample was introduced in
 EXP-078. Record the actual installed hash when attributing a new boot.
+
+
+### Attachment observed before hypervisor init (EXP-082)
+
+The new report followed the verified EXP-079 installation. Both m1n1 records
+were saved. In the autonomous loader, the early connector/data values were
+`0x10000000` and `0`. The pre-hypervisor values were `0x100240ff` and
+`0x80000073`. CD3217 reported attachment, flipped orientation, host/source
+roles and USB2/USB3 indications at the second sample. Those are controller
+status flags. The diagnostic `VBUS-code=0` is a decoded field, not an
+independent voltage measurement.
+
+The PIPE selection was `0x22` at the two points around the earlier m1n1 PHY
+setup. This confirms the existing dummy-path selection at that point, and
+does not measure the mux after Mu takes control. CD3217 and xHCI report
+different stages of link bring-up. The internal EFI phase log was absent,
+and the USB phase file was still empty when read in macOS. The saved loader
+checkpoint precedes `hv_init()`; it cannot establish where the new attempt
+stopped. Match the UEFI failure screen's root-port and filesystem counts
+to this build before deciding whether to change PHY or controller behavior.
+
+[Linux TPS status definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tipd/tps6598x.h) · [Linux DWC3/PIPE sequencing](https://github.com/torvalds/linux/blob/master/drivers/usb/dwc3/dwc3-apple.c)
