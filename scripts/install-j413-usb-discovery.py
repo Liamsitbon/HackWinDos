@@ -15,6 +15,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools.j413_boot_log import prepare as prepare_early_log
 from tools.verify_install_image import verify
 
 ESP_UUID = '3953DFAE-A571-42D9-9FC7-F962BC4CE923'
@@ -55,11 +56,28 @@ def find_esp():
     return disk
 
 
+def early_log_uuid(source, manifest):
+    entry = manifest.get('artifacts', {}).get('TOOLCHAINS.json')
+    if entry is None:
+        return None
+    data = (source.parent/'TOOLCHAINS.json').read_bytes()
+    if digest(data) != entry['sha256']:
+        raise ValueError('Toolchain record differs from candidate manifest')
+    log_esp = json.loads(data).get('early_log_esp')
+    if not log_esp:
+        return None
+    target = uuid.UUID(log_esp)
+    if str(target).upper() != ESP_UUID:
+        raise ValueError('m1n1 early log targets a different partition UUID')
+    return target
+
+
 def candidate():
     manifest = verify(IMAGE)
     if (manifest.get('platform') != 'j413' or manifest.get('display') != 'physical' or
             manifest.get('debug') != 'off'):
         raise ValueError('Expected the J413 physical/debug-off image')
+    early_log_uuid(IMAGE, manifest)
     data = IMAGE.read_bytes()
     if digest(data) != IMAGE_SHA256:
         raise ValueError('Build changed; this installer is pinned to the bounded USB discovery candidate')
@@ -142,6 +160,9 @@ def install(data, disk, source, provenance, restoring=False):
             os.fsync(stream.fileno())
         record(f'\nBefore replacement {exp_id}: recovery {backup}, SHA256 {digest(old)}; '
                'backup verified. Existing bootability is not newly qualified; macOS startup picker remains recovery.\n')
+        log_esp = None if restoring else early_log_uuid(source, provenance)
+        if log_esp:
+            prepare_early_log(Path(mount), log_esp)
         temporary = target.with_name('.boot.bin.new.'+uuid.uuid4().hex)
         with temporary.open('xb') as stream:
             stream.write(data)
@@ -155,6 +176,8 @@ def install(data, disk, source, provenance, restoring=False):
         run('sync')
         if digest(target.read_bytes()) != digest(data):
             raise ValueError('Installed payload verification failed')
+        if log_esp:
+            run('diskutil', 'unmount', disk)
         record(f'\nAfter {datetime.now(timezone.utc).isoformat()}, {exp_id}: installed '
                f'{target}, SHA256 {digest(data)}; byte verification passed. Verdict: installed; '
                'boot/USB/Windows result inconclusive. No boot phases, Windows stop/parameters, '

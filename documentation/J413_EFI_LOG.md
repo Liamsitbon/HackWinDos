@@ -1,6 +1,6 @@
 # Persistent J413 EFI phase diagnostics
 
-The Windows Setup selector captures a bounded ASCII diagnostic buffer in the guest EFI driver. At application-level checkpoints it saves the buffer to `\m1n1\j413uefi.log` on an internal NVMe filesystem that contains the existing `\m1n1\boot.bin` anchor. Removable/external USB filesystems are not selected as the log target. A read-only block device is skipped. The target is the existing internal FAT ESP, not an APFS macOS filesystem.
+The Windows Setup selector captures a bounded ASCII diagnostic buffer in the guest EFI driver. At application-level checkpoints it saves the buffer to `\m1n1\j413uefi.log` on an internal NVMe filesystem that contains the existing `\m1n1\boot.bin` anchor. A USB-backed copy takes precedence when its optional log file exists. A read-only block device is skipped. The target is the existing internal FAT ESP, not an APFS macOS filesystem.
 
 The file uses a fixed 16,384-byte write with zero padding. It is the latest phase snapshot, overwritten across attempts, with no unbounded append/history. The logger checks position, write status, short writes and flush, and closes all file/volume handles. Saving does not change Setup selection or security policy. The boot continues if logging fails; the console reports the save error. A successful file flush is required before the console claims the log was saved.
 
@@ -9,11 +9,10 @@ Recorded phases include controller connection completion, presence/status of the
 After installing the current candidate and attempting boot, return to macOS and run:
 
 ```sh
-cd "/Users/liamsitbon/Documents/ChatGPT/windows m1n1/windows-on-m2-air"
 sudo ./scripts/read-efi-log.sh --disk disk0s4
 ```
 
-The command opens `/dev/rdisk0s4` **read only**, parses the FAT32 partition and extracts only `M1N1/J413UEFI.LOG`. It does not mount, format or modify the partition. FAT geometry, active FAT, cluster ranges, directory traversal bounds, cycles and file size are checked. It also supports an existing FAT32 partition image through `python3 tools/read_efi_log.py image.img`. The short 8.3 filename intentionally avoids depending on long-filename reconstruction.
+The command opens `/dev/rdisk0s4` **read only**, parses the FAT32 partition and reports the bootstrap, loader and UEFI files independently. It does not mount, format or modify the partition. FAT geometry, active FAT, cluster ranges, directory traversal bounds, cycles and file size are checked. It also supports an existing FAT32 partition image through `python3 tools/read_efi_log.py image.img`. The short 8.3 filename intentionally avoids depending on long-filename reconstruction.
 
 The copied macOS text file is `.local/efi-logs/latest.log` in the repository. No EFI log exists until the new candidate has reached a saving checkpoint on hardware; an older installed candidate will not produce one. Keep logs private since device paths/status can be machine-specific. Exact build/qualification evidence is recorded in EXP-20261011-J413-025.
 
@@ -23,7 +22,7 @@ EXP-20261012-J413-027 narrows a confirmed stationary ConnectAll entry marker wit
 
 ## Current Setup connection policy (EXP-20261012-J413-028)
 
-The Setup selector now connects only non-discoverable xHCI roots registered by the J413 USB bring-up driver, which registers USB1 only after checked DART/core initialization. It uses standard recursive `ConnectController` so the bridge, host, bus and storage descendants still bind normally. It does not call global ConnectAll, reconnect default consoles or run a global DXE dispatch loop. Existing readable filesystems are scanned as before and actual USB connection status is logged even on failure. The earlier EXP-026/027 global connection diagnostics remain historical evidence, not the current path. Internal NVMe is not forcibly connected for logging; if its writable anchored filesystem is absent, persistence remains unavailable. This removes an unnecessary global dependency from external Setup boot; physical resolution of the reported hang remains unverified.
+The Setup selector now connects only non-discoverable xHCI roots registered by the J413 USB bring-up driver, which registers USB1 only after checked DART/core initialization. It uses standard recursive `ConnectController` so the bridge, host, bus and storage descendants still bind normally. It does not call global ConnectAll, reconnect default consoles or run a global DXE dispatch loop. Existing readable filesystems are scanned as before and actual USB connection status is logged even on failure. The EXP-026/027 describe the earlier global connection strategy. Internal NVMe is not forcibly connected for logging; if its writable anchored filesystem is absent, persistence remains unavailable. This removes an unnecessary global dependency from external Setup boot; physical resolution of the reported hang remains unverified.
 
 Contract: [UEFI ConnectController, recursive child connection](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-connectcontroller). Source: pinned NonDiscoverableDeviceRegistrationLib and AppleUsbTypeCBringupDxe. No unrelated storage driver, security check or Setup prerequisite is bypassed.
 
@@ -40,3 +39,58 @@ The check uses the same USB I/O ancestry rule as the Setup selector. The
 current firmware profile registers only controller USB1. On macOS, `ioreg -p
 IOUSB -w0` can show whether the SSD is under `AppleT8112USBXHCI@01000000`
 (USB1). macOS seeing the disk under USB1 does not establish UEFI enumeration.
+
+
+## m1n1 logs before UEFI
+
+Asahi's Recovery-enrolled m1n1 first reads the internal
+`m1n1/boot.bin`. The fork's own bootstrap and autonomous loader are two
+separate m1n1 programs inside that file. Each now captures its console from
+startup, including the m1n1 banner, and can save to its own preallocated 4 KiB
+file on the internal ESP. An overlong record keeps the first 768 bytes and the
+latest available output, with an omission marker between them.
+
+| File | First saved checkpoint | Final checkpoint if reached |
+| --- | --- | --- |
+| `m1n1/J413M0.LOG` | Bootstrap finishes platform initialization | Chainload prepared, or the no-proxy stop line |
+| `m1n1/J413M1.LOG` | Autonomous loader finishes platform initialization | Immediately before `hv_init()`, or an earlier no-proxy stop |
+| `m1n1/J413UEFI.LOG` | Mu's BDS selector starts discovery | Last EFI snapshot that flushed successfully |
+| `J413Setup/J413USB.LOG` on the SanDisk | Mu can open the existing file through USB Simple File System | Last EFI snapshot that flushed successfully |
+
+The earliest possible disk save is after platform initialization and NVMe
+readiness. A hang in stock Asahi m1n1, before either forked program starts,
+cannot be captured by the fork. The logger also cannot record a hang before
+its first successful flush or keep writing after storage ownership transfers
+to the hypervisor. The platform counter in a valid record orders checkpoints
+within an attempt. Because the slots are reused, a later stage that was never
+reached can retain old output. An absent file, a preallocated empty record, and
+a CRC error are reported separately. [Asahi m1n1 guide](https://asahilinux.org/docs/sw/m1n1-user-guide/) and [open OS boot stages](https://asahilinux.org/docs/platform/open-os-interop/).
+
+The opt-in profile pins the target GPT partition UUID in both binaries and
+records it in the build manifest's hashed `TOOLCHAINS.json`. On J413, the
+logger verifies the GPT header and array checksums, ESP type and bounds, 4 KiB
+sectors and clusters, matching FAT entries, clean FAT flags, the 8.3 filename
+and the existing role-specific CRC. Each flush updates one file data sector.
+The firmware does not create files or write GPT, FAT, directory or APFS data.
+
+Build and dry-run from the repository on macOS, using the live ESP partition
+identifier. The USB-discovery installer creates the two receiver files during
+an opt-in installation, once the exact ESP is mounted and the current boot
+payload is backed up.
+
+```sh
+esp_partition_uuid=$(diskutil info -plist disk0s4 | plutil -extract DiskUUID raw -)
+J413_EARLY_LOG_ESP="$esp_partition_uuid" ./scripts/build-j413-boot-experiment.sh
+image_sha=$(shasum -a 256 dist/j413/boot-experiment/boot.bin | cut -d ' ' -f 1)
+python3 scripts/install-j413-usb-discovery.py --dry-run --esp-uuid "$esp_partition_uuid" --image-sha256 "$image_sha"
+```
+
+From the repository, run `sudo ./scripts/read-efi-log.sh --disk disk0s4`
+after the physical attempt. The read-only collector needs no mounted volume
+and writes the report to `.local/efi-logs/latest.log`. The stock stage, the
+last m1n1 checkpoint, and Mu's USB/EFI checkpoint are distinct sources of
+evidence. For the 4 December attempt, macOS verified an ARM64 fallback EFI on
+the Setup media, and the internal ESP snapshot had a dirty flag and contained
+none of the three logs. That leaves open whether the USB Block I/O, FAT mount,
+or EFI selection failed. See `EXP-20261204-J413-073` and
+`EXP-20261204-J413-074` in the experiment ledger.

@@ -17,6 +17,7 @@ STARTUP = r'''
 #include "hv_bootstrap.h"
 #include "hv_autonomous_boot_runtime.h"
 #include "hv_stage_role.h"
+#include "hv_j413_early_log.h"
 static jmp_buf halted;
 static int attempt, proxy_calls, usb_calls, payload_calls, kicks;
 static bool display;

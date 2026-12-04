@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""Extract only the bounded J413 log from FAT32; never write to the source."""
+"""Extract bounded J413 boot logs from FAT32 using read-only access."""
 import argparse
 from pathlib import Path
 import struct
 
+if __package__:
+    from .j413_boot_log import BLOCK, decode_record
+else:
+    from j413_boot_log import BLOCK, decode_record
+
+STAGES = {'bootstrap': b'J413M0  LOG', 'loader': b'J413M1  LOG', 'efi': b'J413UEFILOG'}
+
+
 class FatLogReader:
-    def __init__(self, source):
+    def __init__(self, source, alignment=1):
         self.source = source
+        self.alignment = alignment
         b = self.read(0, 512)
         u16=lambda n: struct.unpack_from('<H',b,n)[0]
         u32=lambda n: struct.unpack_from('<I',b,n)[0]
@@ -22,9 +31,14 @@ class FatLogReader:
         self.data=(reserved+nf*fat_size)*self.bps;self.cs=spc*self.bps
 
     def read(self, offset, length):
-        self.source.seek(offset);data=self.source.read(length)
-        if len(data)!=length: raise ValueError('short read from FAT source')
-        return data
+        prefix = offset % self.alignment
+        start = offset - prefix
+        end = (offset + length + self.alignment - 1) // self.alignment * self.alignment
+        self.source.seek(start)
+        data = self.source.read(end - start)
+        if len(data) < prefix + length:
+            raise ValueError('short read from FAT source')
+        return data[prefix:prefix + length]
 
     def chain(self, cluster, maximum):
         seen=set()
@@ -45,24 +59,46 @@ class FatLogReader:
                     return c,struct.unpack_from('<I',e,28)[0],e[11]
         raise FileNotFoundError(name.decode())
 
-    def log(self):
+    def log(self, stage='efi'):
         directory,_,attr=self.entry(self.root,b'M1N1       ')
         if not attr&16: raise ValueError('m1n1 is not a directory')
-        cluster,size,attr=self.entry(directory,b'J413UEFILOG')
+        cluster,size,attr=self.entry(directory,STAGES[stage])
+        if stage != 'efi' and size != BLOCK:
+            raise ValueError('unexpected m1n1 log size')
         if attr&16 or not 0<size<=16384: raise ValueError('unexpected log file type/size')
         chunks=[]
         for c in self.chain(cluster,(16384+self.cs-1)//self.cs):
             chunks.append(self.read(self.data+(c-2)*self.cs,self.cs))
         data=b''.join(chunks)
         if len(data)<size: raise ValueError('log chain shorter than file size')
-        return data[:size].split(b'\0',1)[0]
+        if stage == 'efi':
+            return data[:size].split(b'\0',1)[0]
+        return decode_record(data[:size], 0 if stage == 'bootstrap' else 1)
+
+    def report(self):
+        sections = []
+        for stage in STAGES:
+            try:
+                payload = self.log(stage) or b'Empty.\n'
+            except (OSError, ValueError) as error:
+                payload = f'Unavailable ({error}).\n'.encode()
+            sections.append(f'--- {stage} ---\n'.encode() + payload.rstrip() + b'\n')
+        return b'\n'.join(sections)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('source',type=Path);p.add_argument('--output',type=Path);args=p.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--stage', choices=(*STAGES, 'all'), default='efi')
+    args = parser.parse_args()
     try:
-        with args.source.open('rb') as source:data=FatLogReader(source).log()
+        raw_device = args.source.parent == Path('/dev') and args.source.name.startswith('rdisk')
+        with args.source.open('rb', buffering=0) as source:
+            reader = FatLogReader(source, alignment=BLOCK if raw_device else 1)
+            data = reader.report() if args.stage == 'all' else reader.log(args.stage)
     except (OSError, ValueError) as error:
-        p.exit(2, f'EFI log unavailable: {error}\n')
+        parser.exit(2, f'Boot log unavailable: {error}\n')
     if args.output:
-        args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_bytes(data)
-    print(data.decode('ascii',errors='replace'),end='')
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_bytes(data)
+    print(data.decode('ascii', errors='replace'), end='')

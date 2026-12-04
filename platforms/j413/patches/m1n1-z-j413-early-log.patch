@@ -1,0 +1,108 @@
+--- a/Makefile
++++ b/Makefile
+@@ -149,7 +149,7 @@
+ 	hv_tick_policy.o \
+ 	hv_autonomous_profile.o hv_assisted_layout.o hv_launch_golden_j313.o \
+ 	i2c.o \
+-	iodev.o \
++	iodev.o hv_j413_early_log.o \
+ 	iova.o \
+ 	isp.o \
+ 	kboot.o kboot_atc.o \
+--- a/src/main.c
++++ b/src/main.c
+@@ -12,6 +12,7 @@
+ #include "exception.h"
+ #include "fb.h"
+ #include "firmware.h"
++#include "hv_j413_early_log.h"
+ #include "gxf.h"
+ #include "heapblock.h"
+ #include "hv_autonomous_boot_runtime.h"
+@@ -213,6 +215,7 @@
+ #endif
+ 
+     printf("Initialization complete.\n");
++    j413_early_log(J413_LOG_INITIALIZED);
+ 
+     run_actions();
+ 
+@@ -222,6 +225,7 @@
+ 
+     printf("Preparing to run next stage at %p...\n", next_stage.entry);
+ 
++    j413_early_log(J413_LOG_HANDOFF);
+     nvme_shutdown();
+     exception_shutdown();
+ #ifndef BRINGUP
+--- a/src/iodev.c
++++ b/src/iodev.c
+@@ -31,6 +31,10 @@
+ char con_buf[CONSOLE_BUFFER_SIZE];
+ size_t con_wp;
+ size_t con_rp[IODEV_NUM];
++
++#if defined(J413_EARLY_LOG_GUID) && defined(M1N1_NO_PROXY) && defined(M1N1_J413)
++static char console_prefix[768];
++#endif
+ 
+ void iodev_register_device(iodev_id_t id, struct iodev *dev)
+ {
+@@ -276,6 +280,10 @@
+     }
+ 
+     // Update console buffer
++#if defined(J413_EARLY_LOG_GUID) && defined(M1N1_NO_PROXY) && defined(M1N1_J413)
++    if (length && con_wp < sizeof(console_prefix))
++        memcpy(console_prefix + con_wp, buf, min(length, sizeof(console_prefix) - con_wp));
++#endif
+ 
+     if (length > CONSOLE_BUFFER_SIZE) {
+         buf += (length - CONSOLE_BUFFER_SIZE);
+@@ -296,6 +304,36 @@
+     if (do_lock)
+         spin_unlock(&console_lock);
+ }
++
++#if defined(J413_EARLY_LOG_GUID) && defined(M1N1_NO_PROXY) && defined(M1N1_J413)
++size_t iodev_console_snapshot(void *buffer, size_t capacity)
++{
++    u8 *out = buffer;
++    const char omitted[] = "\n[J413: earlier console lines omitted]\n";
++    bool do_lock = mmu_active();
++
++    if (do_lock)
++        spin_lock(&console_lock);
++    capacity = min(capacity, CONSOLE_BUFFER_SIZE);
++    size_t earliest = max(con_wp, capacity) - capacity;
++    size_t prefix = 0;
++    if (earliest && capacity > sizeof(console_prefix) + sizeof(omitted)) {
++        prefix = min(earliest, sizeof(console_prefix));
++        memcpy(out, console_prefix, prefix);
++        memcpy(out + prefix, omitted, sizeof(omitted) - 1);
++        prefix += sizeof(omitted) - 1;
++        earliest += prefix;
++    }
++    size_t length = con_wp - earliest;
++    size_t offset = earliest % CONSOLE_BUFFER_SIZE;
++    size_t contiguous = min(length, CONSOLE_BUFFER_SIZE - offset);
++    memcpy(out + prefix, con_buf + offset, contiguous);
++    memcpy(out + prefix + contiguous, con_buf, length - contiguous);
++    if (do_lock)
++        spin_unlock(&console_lock);
++    return prefix + length;
++}
++#endif
+ 
+ void iodev_handle_events(iodev_id_t id)
+ {
+--- a/src/iodev.h
++++ b/src/iodev.h
+@@ -64,6 +64,7 @@
+ 
+ void iodev_console_write(const void *buf, size_t length);
+ void iodev_console_kick(void);
++size_t iodev_console_snapshot(void *buffer, size_t capacity);
+ void iodev_console_flush(void);
+ 
+ iodev_usage_t iodev_get_usage(iodev_id_t id);

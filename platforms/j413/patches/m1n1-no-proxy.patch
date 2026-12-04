@@ -18,7 +18,7 @@ diff --git a/src/main.c b/src/main.c
      if (payload_run() == 0) {
          printf("Valid payload found\n");
          return;
-@@ -146,8 +147,17 @@
+@@ -146,8 +147,18 @@
  
      printf("No valid payload found\n");
  
@@ -30,6 +30,7 @@ diff --git a/src/main.c b/src/main.c
 +    fb_set_active(true);
 +    printf("J413 STOP: autonomous boot did not complete; proxy disabled.\n");
 +    printf("Keep the preceding failure lines; return to macOS with the startup picker.\n");
++    j413_early_log(J413_LOG_STOP);
 +    iodev_console_kick();
 +    while (1)
 +        sysop("wfe");
@@ -37,7 +38,7 @@ diff --git a/src/main.c b/src/main.c
  #ifndef BRINGUP
      if (!usb_up) {
          usb_init();
-@@ -158,6 +168,7 @@
+@@ -158,6 +169,7 @@
      printf("Running proxy...\n");
  
      uartproxy_run(NULL);
