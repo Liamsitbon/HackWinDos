@@ -46,6 +46,57 @@ Windows installation.
 [Microsoft Windows on Arm emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation)
 [Microsoft ARM64 driver requirements](https://learn.microsoft.com/en-us/windows/arm/faq)
 
+## What a shared translation design would need
+
+Rosetta's JIT is integrated with Mach-O activation and macOS process
+initialization. Its AOT artifacts are tied to the original image, macOS
+code identity, and the signing and cache services described by Apple.
+Windows loads PE images, wires imports and exceptions into its own
+user-mode environment, and exposes an emulated processor through its own
+APIs. Shared x86 instructions give the two translators a common input
+language. Each OS also needs its own loader, calling convention, exception
+handling, thread-local storage and process lifecycle. There is no public
+translator interface joining the two products.
+
+Windows already provides one supported way to mix translated and native
+code in the same program. Build source-owned CPU-heavy modules as ARM64EC
+while x64 plugins continue running under Prism in the same process. ARM64X
+can package views for both ARM64 and x64/ARM64EC processes. A native ARM64
+process needs its dependencies to offer the ARM64 view. The equivalent
+compatibility exercise for a macOS app is a separate Mach-O program with
+its own macOS APIs.
+
+A first Windows measurement for J413 should record the Windows build and
+process architecture with `IsWow64Process2`, then run the same deterministic
+CPU workload as ARM64, x86 and x64 and verify matching output. Test the
+ARM64EC host and x64-plugin path separately, and distinguish first-run and
+warm-cache timings. This measures Prism and the Windows ABI on J413 once
+the system boots. EFI, kernel and WDDM remain separate ARM64 components.
+
+[Apple's JIT and AOT pipelines](https://support.apple.com/en-ca/guide/security-pdf/secebb113be1/1/web/1) · [Prism and WOW64](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) · [Arm64EC](https://learn.microsoft.com/en-us/windows/arm/arm64ec) · [Arm64X](https://learn.microsoft.com/en-us/windows/arm/arm64x-pe)
+
+## Checked against the staged Windows ARM64 image
+
+The PE inspector follows the file-backed load-configuration entry to
+recognize hybrid images. It reports the raw COFF machine separately from the
+detected ABI. This matters because a valid ARM64X image can report ARM64 in
+the COFF header, and an ARM64EC image can report AMD64 there. The driver
+packaging gate requires plain ARM64. The inspector is a static classification
+and does not verify signatures, imported modules or runtime support.
+
+The existing Windows setup media provided the following local samples,
+read from the EFI file and split installation image without running them.
+
+| Path | COFF machine | Inspector result |
+| --- | --- | --- |
+| `EFI/BOOT/BOOTAA64.EFI` | ARM64 | EFI application |
+| `Windows/System32/drivers/stornvme.sys` | ARM64 | Native ARM64 driver header |
+| `Windows/System32/ntdll.dll`, `KernelBase.dll` | ARM64 | ARM64X |
+| `Windows/SysWOW64/ntdll.dll` | x86 | x86 |
+| `Windows/SyChpe32/ntdll.dll` | x86 | CHPE x86 |
+
+[Microsoft PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) · [LLVM COFF load configuration](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/Object/COFF.h) · [LLD PE writer](https://github.com/llvm/llvm-project/blob/main/lld/COFF/Writer.cpp)
+
 ## Captured file inventory
 
 181 entries across the selected roots. File values are byte counts.

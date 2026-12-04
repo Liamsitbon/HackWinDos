@@ -39,7 +39,7 @@ def arm64_native_driver(path):
         info = inspect_pe(path)
     except ValueError:
         return False
-    return (info['machine'] == 'ARM64' and info['pe_format'] == 'PE32+' and
+    return (info['app_abi'] == 'ARM64' and info['pe_format'] == 'PE32+' and
             info['subsystem'] == 1 and info['executable_image'])
 
 
