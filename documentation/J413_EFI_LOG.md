@@ -121,3 +121,24 @@ empty-candidate output and takes a final scan when the existing deadline
 fires. It does not change the host programming or extend the timed wait.
 
 [Linux Apple DWC3 role and PHY source](https://github.com/torvalds/linux/blob/master/drivers/usb/dwc3/dwc3-apple.c) · [Asahi m1n1 USB setup](https://github.com/AsahiLinux/m1n1/blob/main/src/usb.c)
+
+### Type-C evidence from m1n1 (EXP-077)
+
+The live J413 Apple Device Tree reports `hpm1` as CD3217 under `i2c0` and
+`usb-drd1` as a separate controller. macOS attached the SanDisk to the
+SuperSpeed child of `usb-drd1`. In the opt-in m1n1 diagnostic build, two
+read-only SMBus requests query CD3217 connector and data status just after
+its normal power-up. The logger keeps a missing read distinct from a valid
+zero value. It also samples the initial and final USB1 PIPE selection on the
+same address range used by the existing driver, after checking that the
+published range covers the register. No mode, power, reset, or IRQ programming
+was added. The autonomous loader prints the cached values at its handoff so
+the internal m1n1 log can retain them even if USB never publishes a filesystem.
+
+Compare the two layers when reading a physical result. If the connector says
+attached with host and USB3 but neither xHCI port detects a device, examine the
+inherited PHY and native PIPE path first. A disconnected or unavailable
+connector sample points to earlier Type-C state or I²C visibility instead.
+A real boot is required to obtain either result.
+
+[Linux CD321x/TPS driver](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tipd/core.c) · [TI USB-C status and roles](https://www.ti.com/lit/an/slva843a/slva843a.pdf)

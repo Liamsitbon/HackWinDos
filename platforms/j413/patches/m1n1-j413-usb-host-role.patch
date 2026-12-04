@@ -1,17 +1,75 @@
-diff --git a/src/usb.c b/src/usb.c
-index e9035beb..f6b00c2a 100644
 --- a/src/usb.c
 +++ b/src/usb.c
-@@ -38,6 +38,8 @@ struct usb_drd_regs {
+@@ -3,6 +3,7 @@
+ #include "usb.h"
+ #include "adt.h"
+ #include "dart.h"
++#include "hv_j413_usb_link.h"
+ #include "i2c.h"
+ #include "iodev.h"
+ #include "malloc.h"
+@@ -18,6 +19,7 @@
+ struct usb_drd_regs {
+     uintptr_t drd_regs;
+     uintptr_t drd_regs_unk3;
++    uint64_t pipe_size;
+     uintptr_t atc;
+ };
+ 
+@@ -38,6 +40,43 @@
  static tps6598x_irq_state_t tps6598x_irq_state[USB_IODEV_COUNT];
  static bool usb_is_initialized = false;
  
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++static struct j413_usb_link_status usb1_link;
++static bool usb1_sampled;
++static bool usb1_pipe_valid;
++static u32 usb1_pipe_before;
++static u32 usb1_pipe_after;
++
++void j413_usb_link_report(void)
++{
++    if (!usb1_sampled && !usb1_pipe_valid)
++        return;
++    if (usb1_link.connector_valid) {
++        u32 status = usb1_link.connector;
++        printf("USB1 Type-C after HPM powerup: status=%#x attached=%u flipped=%u "
++               "source=%u host=%u VBUS-code=%u\n",
++               status, !!(status & J413_USB_PLUG_PRESENT), !!(status & J413_USB_PLUG_FLIPPED),
++               !!(status & J413_USB_POWER_SOURCE), !!(status & J413_USB_DATA_HOST),
++               (status >> J413_USB_VBUS_SHIFT) & 3);
++    } else {
++        printf("USB1 Type-C after HPM powerup: connector status unavailable\n");
++    }
++    if (usb1_link.data_valid) {
++        u32 data = usb1_link.data;
++        printf("USB1 Type-C data: status=%#x connected=%u USB2=%u USB3=%u\n", data,
++               !!(data & J413_USB_DATA_PRESENT), !!(data & J413_USB_DATA_USB2),
++               !!(data & J413_USB_DATA_USB3));
++    } else {
++        printf("USB1 Type-C data status unavailable\n");
++    }
++    if (usb1_pipe_valid)
++        printf("USB1 PIPE selection: inherited=%#x after-setup=%#x\n",
++               usb1_pipe_before, usb1_pipe_after);
++}
++#endif
++
 +#define USB2PHY_SIG_HOST (7U << 12)
 +
  #define PIPEHANDLER_MUX_CTRL             0x0c
  #define PIPEHANDLER_MUX_CTRL_USB3        0x08
  #define PIPEHANDLER_MUX_CTRL_USB4_TUNNEL 0x11
-@@ -140,7 +142,15 @@ int usb_phy_bringup(u32 idx)
+@@ -109,7 +148,7 @@
+         printf("usb: Error getting reg with index 0 for %s.\n", drd_path);
+         return -1;
+     }
+-    if (adt_get_reg(adt, adt_drd_path, "reg", 3, &regs->drd_regs_unk3, NULL) < 0) {
++    if (adt_get_reg(adt, adt_drd_path, "reg", 3, &regs->drd_regs_unk3, &regs->pipe_size) < 0) {
+         printf("usb: Error getting reg with index 3 for %s.\n", drd_path);
+         return -1;
+     }
+@@ -140,16 +179,44 @@
      if (pmgr_adt_power_enable(path) < 0)
          return -1;
  
@@ -28,10 +86,25 @@ index e9035beb..f6b00c2a 100644
      write32(usb_regs.atc + 0x04, 0x00000003);
      write32(usb_regs.atc + 0x04, 0x00000000);
      write32(usb_regs.atc + 0x1c, 0x008c0813);
-@@ -150,6 +160,14 @@ int usb_phy_bringup(u32 idx)
+     write32(usb_regs.atc + 0x00, 0x00000002);
+ 
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++    if (idx == 1 && usb_regs.pipe_size >= PIPEHANDLER_MUX_CTRL + sizeof(u32) &&
++        usb_regs.drd_regs_unk3 && !(usb_regs.drd_regs_unk3 & 3) &&
++        usb_regs.drd_regs_unk3 <= UINTPTR_MAX - PIPEHANDLER_MUX_CTRL - sizeof(u32)) {
++        usb1_pipe_before = read32(usb_regs.drd_regs_unk3 + PIPEHANDLER_MUX_CTRL);
++        usb1_pipe_valid = true;
++    }
++#endif
+     write32(usb_regs.drd_regs_unk3 + PIPEHANDLER_MUX_CTRL, PIPEHANDLER_MUX_CTRL_DUMMY);
      write32(usb_regs.drd_regs_unk3 + PIPEHANDLER_AON_GEN, PIPEHANDLER_AON_GEN_DWC3_RESET_N);
      write32(usb_regs.drd_regs_unk3 + PIPEHANDLER_NONSELECTED_OVERRIDE, 0x9332);
- 
+-
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++    if (idx == 1 && usb1_pipe_valid)
++        usb1_pipe_after = read32(usb_regs.drd_regs_unk3 + PIPEHANDLER_MUX_CTRL);
++#endif
++
 +#if defined(M1N1_J413) && defined(M1N1_NO_PROXY)
 +    if (idx == 1) {
 +        u32 actual = read32(usb_regs.atc + 0x08);
@@ -42,4 +115,17 @@ index e9035beb..f6b00c2a 100644
 +#endif
      return 0;
  }
+ 
+@@ -305,6 +372,12 @@
+             continue;
+         }
+ 
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++        if (idx == 1 && adt_is_compatible(adt, node, "usbc,cd3217")) {
++            usb1_sampled = true;
++            usb1_link = j413_usb_read_link(tps6598x_read_link_register, tps);
++        }
++#endif
+         if (tps6598x_disable_irqs(tps, &tps6598x_irq_state[idx]))
+             printf("usb: unable to disable IRQ masks for %s\n", name);
  

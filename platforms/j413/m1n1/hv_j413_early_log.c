@@ -3,6 +3,7 @@
 
 #if defined(J413_EARLY_LOG_GUID) && defined(M1N1_NO_PROXY) && defined(M1N1_J413)
 #include "hv_j413_early_log_disk.h"
+#include "hv_j413_usb_link.h"
 #include "hv_autonomous_target.h"
 #include "adt.h"
 #include "iodev.h"
@@ -67,6 +68,10 @@ void j413_early_log(enum j413_log_checkpoint point)
         if (!hv_autonomous_target_matches(chip_id, target, target_size))
             return;
     }
+#ifndef M1N1_STAGE0
+    if (point != J413_LOG_INITIALIZED)
+        j413_usb_link_report();
+#endif
     printf("J413 early log: saving checkpoint %u to internal ESP\n", point);
     if (!nvme_init()) {
         printf("J413 early log: internal NVMe unavailable (checkpoint %u)\n", point);

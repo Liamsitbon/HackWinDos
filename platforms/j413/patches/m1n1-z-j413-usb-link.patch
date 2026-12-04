@@ -1,0 +1,29 @@
+--- a/src/tps6598x.h
++++ b/src/tps6598x.h
+@@ -10,6 +10,9 @@
+ 
+ tps6598x_dev_t *tps6598x_init(const char *adt_path, i2c_dev_t *i2c);
+ void tps6598x_shutdown(tps6598x_dev_t *dev);
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++int tps6598x_read_link_register(void *context, uint8_t reg, uint32_t *value);
++#endif
+ 
+ int tps6598x_command(tps6598x_dev_t *dev, const char *cmd, const u8 *data_in, size_t len_in,
+                      u8 *data_out, size_t len_out);
+--- a/src/tps6598x.c
++++ b/src/tps6598x.c
+@@ -78,6 +78,14 @@
+ 
+     return 0;
+ }
++
++#if defined(M1N1_J413) && defined(M1N1_NO_PROXY) && defined(J413_EARLY_LOG_GUID)
++int tps6598x_read_link_register(void *context, uint8_t reg, uint32_t *value)
++{
++    tps6598x_dev_t *dev = context;
++    return i2c_smbus_read32(dev->i2c, dev->addr, reg, value);
++}
++#endif
+ 
+ int tps6598x_disable_irqs(tps6598x_dev_t *dev, tps6598x_irq_state_t *state)
+ {
