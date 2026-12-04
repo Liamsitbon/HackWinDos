@@ -4,3 +4,43 @@
 [submodule "mu"]
 	path = mu
 	url = https://github.com/paulsmir/apple_silicon_platforms_mu.git
+[submodule "upstream-sources/paulsmir-j313/m1n1_windows"]
+	path = upstream-sources/paulsmir-j313/m1n1_windows
+	url = https://github.com/paulsmir/m1n1_windows.git
+	update = none
+[submodule "upstream-sources/paulsmir-j313/mu"]
+	path = upstream-sources/paulsmir-j313/mu
+	url = https://github.com/paulsmir/apple_silicon_platforms_mu.git
+	update = none
+[submodule "upstream-sources/elfaria-j316s/m1n1_windows"]
+	path = upstream-sources/elfaria-j316s/m1n1_windows
+	url = https://github.com/ElfariaKensington/m1n1_windows.git
+	update = none
+[submodule "upstream-sources/elfaria-j316s/mu"]
+	path = upstream-sources/elfaria-j316s/mu
+	url = https://github.com/ElfariaKensington/apple_silicon_platforms_mu.git
+	update = none
+[submodule "upstream-sources/arditspark-j313/m1n1_windows"]
+	path = upstream-sources/arditspark-j313/m1n1_windows
+	url = https://github.com/paulsmir/m1n1_windows.git
+	update = none
+[submodule "upstream-sources/arditspark-j313/mu"]
+	path = upstream-sources/arditspark-j313/mu
+	url = https://github.com/paulsmir/apple_silicon_platforms_mu.git
+	update = none
+[submodule "upstream-sources/kiwamijp-j313/m1n1_windows"]
+	path = upstream-sources/kiwamijp-j313/m1n1_windows
+	url = https://github.com/paulsmir/m1n1_windows.git
+	update = none
+[submodule "upstream-sources/kiwamijp-j313/mu"]
+	path = upstream-sources/kiwamijp-j313/mu
+	url = https://github.com/paulsmir/apple_silicon_platforms_mu.git
+	update = none
+[submodule "upstream-sources/tttttianqiu-j613/m1n1_windows"]
+	path = upstream-sources/tttttianqiu-j613/m1n1_windows
+	url = https://github.com/tttttianqiu-maker/m1n1_windows.git
+	update = none
+[submodule "upstream-sources/tttttianqiu-j613/mu"]
+	path = upstream-sources/tttttianqiu-j613/mu
+	url = https://github.com/tttttianqiu-maker/apple_silicon_platforms_mu.git
+	update = none

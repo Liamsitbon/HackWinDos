@@ -1,0 +1,51 @@
+# J613 standalone switches (docs/J613-STANDALONE.md).
+# Copy to the Windows stub's ESP as m1n1/j613-standalone.conf.
+# Without that file, or with standalone=off, boot.bin falls back to
+# "Running proxy..." and the Hackintosh runs Windows as before.
+
+# Enter Windows without the Hackintosh. Off until the first hardware test.
+standalone=off
+
+# Keyboard/trackpad coprocessor (`j613 mtp on|off`). off also hides the
+# AVHD device from Windows (/chosen wom-avhd-off).
+mtp=on
+
+# Trackpad firmware: m1n1/tpmtfw-j613.bin, else apple/tpmtfw-j613.bin inside
+# the stub ESP's vendorfw/firmware.cpio. off = keyboard only.
+trackpad=on
+
+# Windows on the Air's panel (`j613 screen on`). Without a host this is the
+# only display. screen_rows: rows copied per tick, 0 = m1n1 default.
+screen=on
+screen_rows=0
+
+# Guest wall clock (`j613 clock`). on = the Air's RTC (SMC key CLKM + the PMU's
+# rtc_offset, read as Asahi Linux does); off = no clock for Mu (Windows starts
+# at 2019-01); YYYY-MM-DD or YYYY-MM-DDTHH:MM = that local start time. An RTC
+# read that fails or gives a time before 2020 or from 2100 leaves the clock out.
+clock=on
+
+# Windows keeps local time. Zone for clock=on as a POSIX TZ string (the tz
+# database line, see docs/J613-STANDALONE.md). This is W. Europe Standard Time,
+# the zone of the Windows install. Without tz= the clock is UTC.
+tz=CET-1CEST,M3.5.0,M10.5.0/3
+# Or, instead of tz=, a fixed offset in minutes east of UTC (no summer time):
+#utc_offset_minutes=60
+
+# Experimental, off as in assisted mode.
+battery=off
+kbdlight=off
+usb_reset=off
+
+# Built-in Wi-Fi (`j613 wifi ...`, docs/J613-STANDALONE.md "Wi-Fi"):
+#   off   nothing Wi-Fi runs, Windows has no adapter
+#   probe PCIe link, chip and OTP only (log lines)
+#   boot  + firmware from m1n1/wifi/firmware.cpio: Windows gets the adapter (NetKVM)
+#   on    + joins the strongest network saved in m1n1/wifi/networks.bin
+# Make both files with `j613 standalone-esp-files` on the Hackintosh.
+wifi=off
+
+# m1n1's log without a host: m1n1/j613-standalone.log on this ESP (at most
+# 256 KiB, overwritten each boot), written after a failed check or before the
+# proxy fallback, and once right before Windows starts. off = never write.
+log=esp

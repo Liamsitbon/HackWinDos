@@ -1,0 +1,215 @@
+#!/bin/sh
+# One entry point for the J613 workflow on the Hackintosh.
+# `j613 help` (or just `j613`) lists every command. The list is generated from the
+# "#:" line(s) directly above each command's arm in the case statement below, so a new
+# command shows up in it by itself (tests/test_j613_go.py checks that every arm has one).
+ROOT=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$0")")/.." && pwd)
+cd "$ROOT" || exit 1
+# The command list, from the "#:" lines of the case arms below (one or more per arm; a
+# line starting with a space continues the one above). An arm without one is still
+# listed, so the list can never miss a command.
+help() {
+    echo "j613 <command>   (the Hackintosh side of the J613 runs; repo $ROOT)"
+    awk 'index($0, "case \"${1:-help}\" in") == 1 { on = 1; next }
+         !on { next }
+         /^esac/ { exit }
+         /^    #: / { sub(/^    #: /, ""); doc[++n] = $0; next }
+         /^    [a-z][a-z0-9|-]*\)/ {
+             lab = $0; sub(/^ +/, "", lab); sub(/\).*/, "", lab)
+             if (n == 0) printf "  j613 %-9s (no description yet)\n", lab
+             for (i = 1; i <= n; i++)
+                 if (doc[i] ~ /^ /) printf "       %s\n", doc[i]; else printf "  j613 %s\n", doc[i]
+             n = 0 }' "$ROOT/scripts/j613"
+}
+case "${1:-help}" in
+    #: go [N|file]  one-command pre-run checklist: pull (asks), pick + check the build,
+    #:             status, watcher (starts it in a Terminal window, asks), then the run
+    go)    shift; exec sh scripts/j613-go.sh "$@" ;;
+    #: watch     start the watcher (runs new ~/Downloads/j613-*.tar.gz builds)
+    watch) exec sh scripts/j613-autorun.sh ;;
+    #: again     run the current build again (watcher must be running)
+    again) mkdir -p runs && touch runs/.go && echo "re-run requested: the watcher starts it once the Air is at Running proxy..."
+           pgrep -f j613-autorun.sh >/dev/null || echo "watcher NOT running: start it with  j613 watch  (it picks up this request)"
+           # the watcher drops runs/.go only when it starts a new build; during a run it keeps
+           # it and stops that run's guest for the new one once the watch window ends
+           pgrep -f 'j613-run\.sh' >/dev/null &&
+               echo "note: a run is in progress: this request stops its guest when its watch window ends (cancel: rm runs/.go)"
+           : ;;
+    #: probe     read-only MTP power probe (Air at "Running proxy...", watcher stopped)
+    probe) git pull -q --ff-only || echo "git pull skipped (local changes or offline)"; exec sh scripts/j613-probe-mtp.sh ;;
+    #: wifiprobe read-only Wi-Fi/PCIe hardware map + full ADT (same conditions)
+    wifiprobe) exec sh scripts/j613-probe-wifi.sh ;;
+    #: log       input-related lines from the last run's hv.log
+    log)   grep -a -E "hv_mtp|dchid|rtkit" hv.log | tail -40 ;;
+    #: input     verdict: keyboard/trackpad from m1n1 to the Windows driver
+    input) shift; exec sh scripts/j613-input.sh "$@" ;;
+    #: doctor    check everything before a run: [ok]/[FAIL], the fix under each [FAIL]
+    doctor) exec sh scripts/j613-doctor.sh ;;
+    #: collect   one report file on the Desktop to send to Claude (no firmware, no Wi-Fi password)
+    collect) exec sh scripts/j613-collect.sh ;;
+    #: hv        last 60 lines of hv.log
+    hv)    tail -60 hv.log ;;
+    #: build N   build m1n1 natively (no Docker), reuse Mu -> ~/Downloads/j613-N.tar.gz
+    build) shift; exec sh scripts/j613-build-m1n1.sh "$@" ;;
+    #: mtp off|on  skip / allow the keyboard+trackpad (MTP) bring-up in m1n1
+    mtp)   mkdir -p firmware
+           case "${2:-}" in
+               off) touch firmware/no-mtp; echo "MTP bring-up OFF for the next runs" ;;
+               on)  rm -f firmware/no-mtp; echo "MTP bring-up ON for the next runs" ;;
+               *)   [ -e firmware/no-mtp ] && echo "MTP: off" || echo "MTP: on" ;;
+           esac ;;
+    #: screen on|off  show Windows on the Air's own screen (copy to the boot framebuffer)
+    screen) mkdir -p firmware
+           case "${2:-}" in
+               on)  touch firmware/screen-on; echo "Air screen ON for the next runs (needs build 39 or newer)" ;;
+               off) rm -f firmware/screen-on; echo "Air screen OFF for the next runs" ;;
+               *)   [ -e firmware/screen-on ] && echo "screen: on" || echo "screen: off" ;;
+           esac ;;
+    #: usb reset|normal  experimental guest-USB reset at Windows' xHCI start
+    #: usb hotplug [on|watch|off]  experimental: plug/unplug USB devices while Windows runs
+    usb)   mkdir -p firmware
+           case "${2:-}" in
+               reset)  touch firmware/usb-reset; echo "guest USB: ordered reset ON for the next runs (experimental, build 40+)" ;;
+               hotplug) case "${3:-on}" in
+                            on)    echo on > firmware/usb-hotplug
+                                   echo "guest USB: hot-plug ON for the next runs (experimental; includes the ordered reset)"
+                                   echo "after a run: j613 input (USB hot-plug section)" ;;
+                            watch) echo watch > firmware/usb-hotplug
+                                   echo "guest USB: hot-plug WATCH for the next runs (logs plug/unplug only, Windows untouched)" ;;
+                            off)   rm -f firmware/usb-hotplug; echo "guest USB: hot-plug off" ;;
+                            *)     echo "j613 usb hotplug [on|watch|off]"; exit 1 ;;
+                        esac ;;
+               normal) rm -f firmware/usb-reset firmware/usb-hotplug; echo "guest USB: ordered reset and hot-plug off" ;;
+               *)      if [ -e firmware/usb-hotplug ]; then echo "usb: hotplug $(cat firmware/usb-hotplug)"
+                       elif [ -e firmware/usb-reset ]; then echo "usb: reset"; else echo "usb: normal"; fi ;;
+           esac ;;
+    #: battery on|off  experimental battery % in Windows (m1n1 reads the SMC)
+    battery) mkdir -p firmware
+           case "${2:-}" in
+               on)  touch firmware/battery; echo "Windows battery ON for the next runs (experimental, build 44+)" ;;
+               off) rm -f firmware/battery; echo "Windows battery off" ;;
+               *)   [ -e firmware/battery ] && echo "battery: on" || echo "battery: off" ;;
+           esac ;;
+    #: lid on|poll|off  experimental lid switch + power button in Windows (m1n1 reads the SMC;
+    #:                  set Windows' lid action to "Do nothing": docs/J613-LID.md)
+    lid)   mkdir -p firmware
+           case "${2:-}" in
+               on)   echo on > firmware/lid
+                     echo "lid switch + power button ON for the next runs (experimental, SMC events)"
+                     echo "in Windows set the lid action to Do nothing (docs/J613-LID.md); after a run: j613 input" ;;
+               poll) echo poll > firmware/lid
+                     echo "lid switch + power button POLL for the next runs (SMC read every 2 s, no events)" ;;
+               off)  rm -f firmware/lid; echo "lid switch + power button off" ;;
+               "")   [ -e firmware/lid ] && echo "lid: $(cat firmware/lid)" || echo "lid: off" ;;
+               *)    echo "j613 lid on|poll|off"; exit 1 ;;
+           esac ;;
+    #: wifi probe|boot|off  built-in Wi-Fi test: probe = PCIe link, chip, OTP; boot = + firmware
+    #: wifi add "<name>"  save a network (password asked twice, not shown); up to 8, the
+    #:                    strongest one in range is joined (WPA3 or WPA2), reconnects itself
+    #: wifi "<name>" ["<password>"]  the same (password asked when left out)
+    #: wifi list | forget ["<name>"]  saved networks / forget one (all without a name)
+    wifi)  mkdir -p firmware
+           PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3
+           case "${2:-}" in
+               probe) rm -f firmware/wifi-boot; touch firmware/wifi-probe
+                      echo "Wi-Fi probe ON for the next runs (PCIe link, chip, OTP; build 50+)" ;;
+               boot)  [ -d firmware/wifi ] || { echo "first: j613 wififw (the Wi-Fi firmware from the Air's macOS)"; exit 1; }
+                      rm -f firmware/wifi-probe; touch firmware/wifi-boot
+                      echo "Wi-Fi firmware boot ON for the next runs (build 51+); then: j613 input" ;;
+               off)   rm -f firmware/wifi-probe firmware/wifi-boot; echo "Wi-Fi off" ;;
+               forget) exec "$PY" tools/j613/wifi_net.py forget ${3+"$3"} ;;
+               list)  exec "$PY" tools/j613/wifi_net.py list ;;
+               add)   [ -n "${3-}" ] || { echo 'usage: j613 wifi add "<name>" (the password is asked)'; exit 1; }
+                      [ -d firmware/wifi ] || { echo "first: j613 wififw (the Wi-Fi firmware from the Air's macOS)"; exit 1; }
+                      "$PY" tools/j613/wifi_net.py add "$3" || exit 1
+                      rm -f firmware/wifi-probe; touch firmware/wifi-boot
+                      echo "Wi-Fi boot + join ON for the next runs (older m1n1 builds join only the first network); then: j613 input" ;;
+               "")    if [ -e firmware/wifi-boot ]; then echo "wifi: boot"
+                      elif [ -e firmware/wifi-probe ]; then echo "wifi: probe"; else echo "wifi: off"; fi
+                      "$PY" tools/j613/wifi_net.py show ;;
+               *)     [ "$2" = join ] && shift   # `j613 wifi join "<name>"` for a network called boot/off/list/...
+                      [ -d firmware/wifi ] || { echo "first: j613 wififw (the Wi-Fi firmware from the Air's macOS)"; exit 1; }
+                      # the password goes through the environment, not argv (visible in ps)
+                      J613_WIFI_PASSWORD=${3-} J613_WIFI_PASSWORD_SET=${3+1} \
+                          "$PY" tools/j613/wifi_net.py set "$2" || exit 1
+                      rm -f firmware/wifi-probe; touch firmware/wifi-boot
+                      echo "Wi-Fi boot + join ON for the next runs (build 51+); then: j613 input"
+                      # what was typed after `j613 wifi` is in the shell's history file
+                      [ -n "${3+1}" ] && echo "note: a password typed on the command line stays in the shell history; j613 wifi add \"<name>\" asks for it instead"
+                      : ;;
+           esac ;;
+    #: standalone-esp-files [folder]  the Wi-Fi files for the standalone boot (firmware +
+    #:                  saved networks) into a new folder, laid out as on the stub ESP; copies nothing
+    standalone-esp-files)
+           [ -d firmware/wifi ] || { echo "first: j613 wififw (the Wi-Fi firmware from the Air's macOS)"; exit 1; }
+           PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3
+           exec "$PY" tools/j613/standalone_esp.py "${2:-$HOME/Desktop/j613-esp-wifi-$(date +%Y%m%d-%H%M%S)}" ;;
+    #: wifisel   which Wi-Fi firmware files the next `wifi boot` run would load
+    wifisel) [ -d firmware/wifi ] || { echo "no firmware/wifi yet: j613 wififw"; exit 1; }
+           A=$(ls -t runs/adt-*.bin 2>/dev/null | head -n 1)
+           PY=proxyenv/bin/python; [ -x "$PY" ] || PY=python3
+           exec "$PY" tools/j613/wifi_fw.py firmware/wifi --from-log hv.log ${A:+--adt "$A"} ;;
+    #: kbdlight on [0-8]|off  experimental keyboard backlight (Fn+F5 darker, Fn+F6 brighter)
+    kbdlight) mkdir -p firmware
+           case "${2:-}" in
+               on)  case "${3:-3}" in [0-8]) ;; *) echo "level must be 0..8 (j613 kbdlight on 3)"; exit 1 ;; esac
+                    echo "${3:-3}" > firmware/kbdlight; echo "keyboard backlight ON (start level ${3:-3}/8) for the next runs (experimental, build 47+)" ;;
+               off) rm -f firmware/kbdlight; echo "keyboard backlight off" ;;
+               *)   [ -e firmware/kbdlight ] && echo "kbdlight: on" || echo "kbdlight: off" ;;
+           esac ;;
+    #: clock off|on|YYYY-MM-DD  Windows clock: off = the old 2019/2024 clock (gets past
+    #:                          "password has expired"), on = real time (default), a date = start there
+    clock) mkdir -p firmware
+           case "${2:-}" in
+               on)  rm -f firmware/clock; echo "Windows clock: real time for the next runs" ;;
+               off) echo off > firmware/clock
+                    echo "Windows clock: OFF for the next runs (old clock: gets autologon past 'password has expired')"
+                    echo "after one run that reached the desktop:  j613 clock on" ;;
+               [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*)
+                    { [ -x proxyenv/bin/python ] && P=proxyenv/bin/python || P=python3
+                      "$P" -c 'import sys; sys.path.insert(0, "."); from tools.j613 import guest_clock as g
+try: g.parse_setting(sys.argv[1])
+except ValueError as e: sys.exit(str(e))' "$2"; } || exit 1
+                    echo "$2" > firmware/clock; echo "Windows clock: starts at $2 for the next runs (j613 clock on for the real time)" ;;
+               *)   [ -e firmware/clock ] && echo "clock: $(cat firmware/clock)" || echo "clock: on (real time)" ;;
+           esac ;;
+    #: status    which build the watcher runs next, and the switches
+    status) B=$(ls -t "$HOME"/Downloads/j613-*.tar.gz 2>/dev/null | grep -v -E '/j613-(wifi-fw-|(report|probe)-[0-9]{8}-[0-9]{6})' | head -n 1)
+           echo "next build : ${B:-none} ($( [ -n "$B" ] && shasum -a 256 "$B" | cut -c1-12))"
+           [ -e firmware/no-mtp ] && echo "MTP        : off" || echo "MTP        : on"
+           [ -e firmware/tpmtfw-j613.bin ] && echo "trackpad fw: present" || echo "trackpad fw: absent (trackpad off)"
+           [ -e firmware/screen-on ] && echo "Air screen : on" || echo "Air screen : off"
+           [ -e firmware/usb-reset ] && echo "USB reset  : on (experimental)" || echo "USB reset  : off"
+           [ -e firmware/usb-hotplug ] && echo "USB hotplug: $(cat firmware/usb-hotplug) (experimental)" || echo "USB hotplug: off"
+           [ -e firmware/battery ] && echo "battery    : on (experimental)" || echo "battery    : off"
+           [ -e firmware/kbdlight ] && echo "kbdlight   : on (experimental)" || echo "kbdlight   : off"
+           [ -e firmware/lid ] && echo "lid        : $(cat firmware/lid) (experimental)" || echo "lid        : off"
+           [ -e firmware/clock ] && echo "clock      : $(cat firmware/clock) (j613 clock on = real time)" || echo "clock      : real time"
+           if [ -e firmware/wifi-boot ]; then echo "Wi-Fi      : boot (experimental)"
+           elif [ -e firmware/wifi-probe ]; then echo "Wi-Fi      : probe (experimental)"; else echo "Wi-Fi      : off"; fi
+           [ -d firmware/wifi ] && echo "Wi-Fi fw   : $(ls -d firmware/wifi/C-* 2>/dev/null | wc -l | tr -d ' ') macOS folder(s)" || echo "Wi-Fi fw   : absent (j613 wififw)"
+           { [ -x proxyenv/bin/python ] && proxyenv/bin/python tools/j613/wifi_net.py show || python3 tools/j613/wifi_net.py show; } 2>/dev/null
+           pgrep -f j613-autorun.sh >/dev/null && echo "watcher    : running" || echo "watcher    : NOT running (j613 watch)" ;;
+    #: pull      git pull (repo + submodules)
+    pull)  git pull && git submodule update --init ;;
+    #: fw        install ~/Downloads/tpmtfw-j613.bin into firmware/
+    fw)    mkdir -p firmware && mv ~/Downloads/tpmtfw-j613.bin firmware/ && ls -la firmware/tpmtfw-j613.bin ;;
+    #: wififw    install the newest ~/Downloads/j613-wifi-fw-*.tar.gz (from the Air's macOS)
+    wififw) T=$(ls -t "$HOME"/Downloads/j613-wifi-fw-*.tar.gz 2>/dev/null | head -n 1)
+           [ -n "$T" ] || { echo "no ~/Downloads/j613-wifi-fw-*.tar.gz (run scripts/j613-wifi-fw.sh in macOS on the Air)"; exit 1; }
+           # unpack beside the old copy first: a broken tarball must not cost the working one
+           rm -rf firmware/wifi.new && mkdir -p firmware/wifi.new &&
+           tar -xzf "$T" -C firmware/wifi.new && ls -d firmware/wifi.new/C-* >/dev/null 2>&1 ||
+               { rm -rf firmware/wifi.new; echo "$(basename "$T") is not a Wi-Fi firmware pack (no C-* folders); firmware/wifi unchanged"; exit 1; }
+           rm -rf firmware/wifi && mv firmware/wifi.new firmware/wifi &&
+           echo "installed $(basename "$T"):" && ls firmware/wifi && sed -n 1,12p firmware/wifi/j613-wifi-info.txt ;;
+    #: setup     make "j613" available in every terminal
+    setup) # the login shell's own startup file (an older account may still use bash)
+           case "${SHELL##*/}" in bash) RC=$HOME/.bash_profile ;; *) RC=$HOME/.zshrc ;; esac
+           mkdir -p "$HOME/bin" && ln -sf "$ROOT/scripts/j613" "$HOME/bin/j613" &&
+           { grep -q 'HOME/bin' "$RC" 2>/dev/null || echo 'export PATH="$HOME/bin:$PATH"' >> "$RC"; } &&
+           echo "done: open a new terminal and type  j613" ;;
+    #: help      this list
+    help)  help ;;
+    *)     echo "j613: unknown command '$1'" >&2; help >&2; exit 2 ;;
+esac

@@ -20,6 +20,10 @@ and [organized local kext research](documentation/reverse-engineering/README.md)
 The research includes an inventory of 27 Apple bundles, instruction-level
 DockChannel findings, an extraction tool and a tested portable FIFO core.
 
+## Integrated upstream sources
+
+The original M1 project and its public forks are available in [upstream-sources](upstream-sources/README.md) on this branch. The imports include the newer AGX and AppleANS source, M1 Pro work and M3 Air bring-up.
+
 ## Original upstream M1 checkpoint
 
 The following historical status describes the upstream M1 (`j313`) platform;

@@ -1,0 +1,29 @@
+TTY> dchid: trackpad firmware staged (123456 bytes)
+TTY> dchid: AVHD device at 0x5300000000, GSIV 65
+TTY> dchid: keyboard layout code 1 (ISO), swapping ` and <> like Linux hid-apple
+TTY> dchid:   keyboard HID descriptor 600 bytes (2 oversized report-size items fixed)
+TTY> dchid: sending 70000 bytes of trackpad firmware (dva 0x4000, power method 1)
+TTY> dchid: trackpad 13000 x 8200 (1/100 mm), x -6500..6500 y -4100..4100
+TTY> dchid: bring-up done after 900 ms (keyboard ready, trackpad ready)
+TTY> dchid: keyboard report #1 len 10: 01 08 00 00 00 00 00 00 00 00
+TTY> dchid: avhd guest read MAGIC (AppleMtpInput PrepareHardware ran)
+TTY> dchid: avhd guest read STATUS (driver readiness poll)
+TTY> dchid: avhd guest read keyboard DESC_LEN (loading descriptor)
+TTY> dchid: avhd guest read DIMS (driver loading the trackpad)
+TTY> dchid: avhd guest enabled GSIV 65 in the vGIC
+TTY> dchid: avhd guest IRQ ack (driver transport started)
+TTY> dchid: avhd guest popped its first report (driver drains input)
+TTY> dchid: trackpad report len 248, 1 fingers: trimmed to 68
+TTY> dchid: avhd stats magic=1 status=40 desc_len=1 desc_win=26 dims=1 rx_len=900 pops=850 acks=300 sel=3 irq_en=1 injected=300 queued=0 drops=0 mt_trim=4 mt_bad=0
+TTY> lid: lid switch + power button ON (SMC events (NTAP) + MSLD/bHLD every 1 s), setup 4210 us
+TTY> lid: start: MSLD ok 0x0 (lid open), bHLD ok 0x0 (power button up)
+TTY> lid: Windows read the lid/button flags the first time (_STA/_LID: lid open, power button present)
+TTY> lid: Windows connected the lid/button event interrupt (GED, vINTID 68)
+TTY> lid: other SMC event 0x71010000 (not lid/button, ignored)
+TTY> lid: lid closed (SMC event 0x72030100) at 95 s, Windows notified via GED
+TTY> lid: Windows took events 0x1 (_EVT #1: Notify LID0 )
+TTY> lid: lid opened (SMC event 0x72030000) at 99 s, Windows notified via GED
+TTY> lid: Windows took events 0x1 (_EVT #2: Notify LID0 )
+TTY> lid: power button pressed (SMC event 0x72010601) at 104 s, Windows notified via GED
+TTY> lid: Windows took events 0x2 (_EVT #3: Notify PWRB)
+TTY> lid: power button released (SMC event 0x72010600) at 104 s, Windows not told
