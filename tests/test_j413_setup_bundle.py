@@ -102,6 +102,45 @@ class SetupBundleTests(unittest.TestCase):
         self.assertEqual(result['mode'], 'usb-windows-setup')
         self.assertEqual(result['partition_uuid'], self.identity)
 
+    def test_clone_internal_media_reuses_split_without_copying_usb_state(self):
+        usb = self.root/'usb'
+        usb.mkdir()
+        bundle.stage_payload(self.source, usb, self.identity, runner=self.wim)
+        internal = '44FBD0C7-F022-41E8-A410-F2CAF1C98A03'
+        (usb/'J413Setup/J413USB.LOG').write_bytes(b'old USB log')
+        (usb/'m1n1').mkdir()
+        (usb/'m1n1/boot.bin').write_bytes(b'wrong bootstrap for this disk')
+        self.commands.clear()
+        (self.target/'sources').mkdir()
+        unrelated = self.target/'sources/INSTALL3.SWM'
+        unrelated.write_bytes(b'existing unrelated image')
+        with self.assertRaisesRegex(ValueError, 'unrelated split install image'):
+            bundle.clone_internal_media(usb, self.target, internal, runner=self.wim)
+        self.assertFalse((self.target/'efi').exists())
+        unrelated.unlink()
+        report = bundle.clone_internal_media(usb, self.target, internal, runner=self.wim)
+        self.assertEqual(report['partition_uuid'], internal)
+        self.assertEqual(report['source_partition_uuid'], self.identity)
+        self.assertEqual(report['mode'], 'internal-windows-setup')
+        self.assertEqual([command[0] for command in self.commands], ['info', 'info'])
+        self.assertFalse((self.target/'m1n1').exists())
+        self.assertFalse((self.target/'J413Setup/J413USB.LOG').exists())
+        self.assertFalse(bundle.verify_staged_payload(self.target)['errors'])
+        self.assertFalse(bundle.clone_internal_media(usb, self.target, internal, runner=self.wim)['native_boot_qualified'])
+
+    def test_clone_rejects_changed_source_bytes_before_publishing_efi_loader(self):
+        usb = self.root/'usb'
+        usb.mkdir()
+        support = self.source/'support/data.txt'
+        support.parent.mkdir()
+        support.write_bytes(b'original bytes')
+        bundle.stage_payload(self.source, usb, self.identity, runner=self.wim)
+        (usb/'support/data.txt').write_bytes(b'modified bytes')
+        with self.assertRaisesRegex(ValueError, 'Copy verification failed'):
+            bundle.clone_internal_media(usb, self.target, '44FBD0C7-F022-41E8-A410-F2CAF1C98A03', runner=self.wim)
+        self.assertFalse((self.target/'efi/boot/bootaa64.efi').exists())
+        self.assertFalse((self.target/'J413Setup/MEDIA.json').exists())
+
     def test_split_verification_failure_leaves_no_published_loader_or_split_parts(self):
         def bad_split(arguments):
             if arguments[0] == 'verify':

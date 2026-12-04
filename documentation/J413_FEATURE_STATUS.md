@@ -22,6 +22,7 @@ and physical acceptance evidence.
 | Request | Status and current evidence | Acceptance check |
 | --- | --- | --- |
 | Boot the Asahi stub and fork's no-proxy payload to Mu | **Passed** for the photographed run. Mu executed its Windows boot selector after the owner installed the diagnostic binary. | Reach Mu from the HackWinDos startup entry without an interactive proxy. |
+| Dedicated Windows Setup partition on the internal Mac SSD | **Partial**. The FAT32 partition and 964 payload files were verified in macOS. The installer checks that the build and the Setup media reference the same GPT UUID. | Reach Setup with the SanDisk disconnected and confirm WinPE reads both split WIM parts. |
 | Windows Setup from the SanDisk on USB1 | **Failed**. UsbBus bound, but the final USB1 xHCI snapshot showed both root ports disconnected. macOS enumerates the same SSD on USB1. | EFI sees a connected port, then USB I/O, USB-backed Block I/O, FAT and the ARM64 loader. Windows enters Setup and reads the source media. |
 | UEFI boot menu and 30-second automatic choice | **Partial**. Host tests cover live USB additions and removals, rescan, internal selection and automatic boot without keyboard input. | Observe the menu, target labels and no-input countdown on J413. Verify USB and internal targets using the physical device. |
 | Boot eligible EFI files from available filesystems | **Partial**. The USB stage scans suitable USB-backed filesystems for the case-insensitive ARM64 fallback path. A known fixed-volume Setup fallback is separate. General arbitrary EFI entry selection remains open. | Offer bootable ARM64 EFI applications from supported visible volumes without requiring a working input device for default boot. |
@@ -161,6 +162,10 @@ stability, then optional devices and applications.
 | USB-C audio adapters and dual-role docks | **Open**. Test ordinary playback, recording and independent disconnect and resume. |
 
 ## Request log
+
+- **2026-12-04, internal Windows Setup** — Add a dedicated Setup source
+  partition on the Mac alongside the existing SanDisk media. Continue native
+  boot work and record installation and firmware checks. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
 
 - **2026-12-04, USB and driver follow-up** — Continue J413 driver work,
   prioritize USB, and add specific progress boxes for Setup, firmware and

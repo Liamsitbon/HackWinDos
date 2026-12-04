@@ -22,6 +22,9 @@ Windows build when they affect the result.
 - [ ] Confirm EFI Shell fallback shows a readable error when there is no boot device.
 - [ ] Complete a physical rollback and boot the restored image.
 - [ ] Launch and return from an alternate, explicitly selected ARM64 EFI application.
+- [x] Exercise USB fallback after a manually selected internal EFI loader fails or returns. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
+- [ ] Boot Windows Setup from the dedicated internal FAT32 volume with the SanDisk disconnected.
+- [ ] Confirm WinPE can open the internal Setup source and find both split WIM parts.
 - [ ] Reach Windows Boot Manager from the SanDisk.
 - [ ] Reach the Windows Setup language screen.
 - [ ] Read the install image and complete the first Windows reboot.
@@ -55,6 +58,10 @@ Windows build when they affect the result.
 - [x] Replay the saved m1n1 report in short-summary mode. [EXP-080](../investigation/EXPERIMENTS.md#exp-20261204-j413-080--checklists-setup-byte-verification-and-runtime-evidence)
 - [x] Inspect the Windows Setup WIM and verify the native ARM64 xHCI, UCX, hub, BOT and UASP binary headers. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
 - [x] Confirm the Windows Setup xHCI INF has an ARM64 model for the J413 ACPI ID `PNP0D15`. [EXP-084](../investigation/EXPERIMENTS.md#exp-20261204-j413-084--live-usb-menu-discovery-and-windows-usb-evidence)
+- [x] Create the dedicated internal Setup partition and compare the GPT maps of both disks. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
+- [x] Copy the 962 recorded Setup files and both split install parts to internal FAT32, verify their hashes and check the FAT filesystem. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
+- [x] Exercise cloning the split WIMs without recopying USB-specific files and fail on changed source bytes. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
+- [x] Verify in the host installer test that the Asahi ESP and the firmware's GPT-bound Setup volume have different identities. [EXP-085](../investigation/EXPERIMENTS.md#exp-20261204-j413-085--dedicated-internal-windows-setup-media)
 - [ ] Verify Setup media is accessible from within native WinPE.
 - [ ] Compare Setup source and Windows target after completing the install.
 - [ ] Verify native read-only APFS access against a designated image.

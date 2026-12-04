@@ -25,6 +25,43 @@ the official bootstrap before replacing it with the manifested J413 bundle. A bl
 installed operating system may be prepared, but Windows media presence says
 nothing about eligibility for installation onto a USB disk.
 
+## Dedicated internal Windows Setup partition
+
+The UEFI stub starts from its existing Asahi ESP. A separate internal Microsoft
+Basic Data partition formatted FAT32 can hold Windows Setup. Allow space for
+the installer payloads, including both split WIM files. Determine both GPT
+partition UUIDs with `diskutil info` before proceeding.
+
+A verified USB Setup volume with a J413 media manifest can be copied directly
+to the new internal FAT32 volume. The clone verifies the source headers and
+manifest, hashes the copied files and reuses the existing split WIMs. It
+publishes the ARM64 fallback loader after the other payloads.
+
+```sh
+python3 tools/j413_setup_bundle.py --internal-copy --source /Volumes/WINSETUP \
+  --volume /Volumes/J413SETUP --partition-uuid "$setup_uuid" --apply
+python3 tools/check_j413_setup.py /Volumes/J413SETUP --verify-payload
+python3 tools/j413_direct_setup.py --partition-uuid "$setup_uuid"
+J413_EARLY_LOG_ESP="$asahi_esp_uuid" scripts/build-j413-boot-experiment.sh
+```
+
+The new `boot.bin` stores the Setup partition UUID. In the installer command,
+use the Asahi ESP UUID and the SHA-256 from that build. Pass the separate Setup
+mount to preflight both partitions and verify the installation media.
+
+```sh
+python3 scripts/install-j413-usb-discovery.py --dry-run --esp-uuid "$asahi_esp_uuid" \
+  --image-sha256 "$boot_bin_sha256" --setup-volume /Volumes/J413SETUP
+sudo /usr/bin/python3 scripts/install-j413-usb-discovery.py --esp-uuid "$asahi_esp_uuid" \
+  --image-sha256 "$boot_bin_sha256" --setup-volume /Volumes/J413SETUP
+```
+
+Choose `I` from UEFI BOOT for internal Setup. The 30-second automatic path
+tries detected USB loaders first, then the configured Setup partition. If the
+manually selected internal option fails to load or returns to UEFI, the firmware
+continues with eligible USB loaders. The internal partition holds the Setup
+source. Windows installation and its target disk are a separate step.
+
 ## Measured internal provisioning profile
 
 The operator explicitly requested proceeding with a real boot environment after

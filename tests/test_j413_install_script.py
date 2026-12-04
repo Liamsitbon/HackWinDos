@@ -159,6 +159,32 @@ discovery_installer = importlib.util.module_from_spec(DISCOVERY_SPEC)
 DISCOVERY_SPEC.loader.exec_module(discovery_installer)
 
 
+class InternalSetupBindingTests(unittest.TestCase):
+    def test_dedicated_media_must_match_gpt_binding_and_verify_before_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            volume = Path(directory)
+            identity = '44FBD0C7-F022-41E8-A410-F2CAF1C98A03'
+            manifests = volume/'J413Setup'
+            manifests.mkdir()
+            metadata = manifests/'MEDIA.json'
+            metadata.write_text(json.dumps({'mode': 'internal-windows-setup', 'partition_uuid': identity}))
+            binding = {'direct_setup': {'mode': 'single-gpt-volume', 'partition_uuid': identity}}
+            with patch('tools.j413_setup_bundle.target_info') as target, \
+                 patch('tools.check_j413_setup.verify_staged_payload', return_value={'errors': []}) as inspect:
+                self.assertEqual(discovery_installer.verify_internal_setup(volume, binding), identity)
+                target.assert_called_once_with(volume, identity, external_usb=False, internal_setup=True)
+                inspect.assert_called_once_with(volume)
+                inspect.return_value = {'errors': ['changed boot payload']}
+                with self.assertRaisesRegex(ValueError, 'Internal Setup media failed verification'):
+                    discovery_installer.verify_internal_setup(volume, binding)
+                metadata.write_text(json.dumps({'mode': 'usb-windows-setup', 'partition_uuid': identity}))
+                with self.assertRaisesRegex(ValueError, 'manifest does not match'):
+                    discovery_installer.verify_internal_setup(volume, binding)
+                binding['direct_setup']['partition_uuid'] = discovery_installer.ESP_UUID
+                with self.assertRaisesRegex(ValueError, 'separate from the Asahi ESP'):
+                    discovery_installer.verify_internal_setup(volume, binding)
+
+
 class UsbDiscoveryInstallScriptTests(InstallScriptTests):
     installer = discovery_installer
 

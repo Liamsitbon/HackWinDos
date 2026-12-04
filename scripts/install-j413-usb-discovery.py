@@ -84,6 +84,26 @@ def candidate():
     return data, IMAGE, manifest
 
 
+def verify_internal_setup(volume, manifest):
+    from tools.check_j413_setup import verify_staged_payload
+    from tools.j413_setup_bundle import target_info
+
+    binding = manifest.get('direct_setup', {})
+    if binding.get('mode') != 'single-gpt-volume':
+        raise ValueError('Firmware has no explicit internal Setup binding')
+    target = str(uuid.UUID(binding['partition_uuid'])).upper()
+    if target == ESP_UUID:
+        raise ValueError('Expected a dedicated Setup volume separate from the Asahi ESP')
+    target_info(volume, target, external_usb=False, internal_setup=True)
+    media = json.loads((volume/'J413Setup/MEDIA.json').read_bytes())
+    if media.get('mode') != 'internal-windows-setup' or media.get('partition_uuid') != target:
+        raise ValueError('Internal Setup manifest does not match the firmware GPT target')
+    report = verify_staged_payload(volume)
+    if report['errors']:
+        raise ValueError('Internal Setup media failed verification: '+str(report['errors']))
+    return target
+
+
 def recovery(path):
     path = path.resolve()
     if not path.is_relative_to(BACKUPS.resolve()):
@@ -206,8 +226,11 @@ def main():
     parser.add_argument('--verify-only', action='store_true', help='verify image without requiring an installed ESP')
     parser.add_argument('--image-sha256', help='expected SHA-256 of a newly recorded USB discovery build')
     parser.add_argument('--esp-uuid', help='explicit PARTUUID of a newly installed internal Asahi ESP')
+    parser.add_argument('--setup-volume', type=Path, help='verify a dedicated internal Setup volume bound to the image')
     parser.add_argument('--restore', type=Path, metavar='RECOVERY.json')
     args = parser.parse_args()
+    if args.setup_volume is not None and (args.restore or args.verify_only):
+        parser.error('--setup-volume is for an installation or its dry run')
     if args.image_sha256:
         if args.restore or not re.fullmatch('[0-9a-fA-F]{64}', args.image_sha256):
             parser.error('--image-sha256 needs 64 hexadecimal digits and cannot be used with --restore')
@@ -220,6 +243,9 @@ def main():
         print('Image verification only: target and physical boot are not verified; no disk action.')
         return
     disk = find_esp()
+    if args.setup_volume is not None:
+        setup_target = verify_internal_setup(args.setup_volume, provenance)
+        print(f'Verified internal Setup: {args.setup_volume} ({setup_target})', flush=True)
     if args.dry_run:
         print(f'Verified source: {source}\nSHA256: {digest(data)}\nTarget: {disk} ({ESP_UUID})')
         print('Dry run: no mount, backup, write, repair or reboot.')
