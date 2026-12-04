@@ -26,3 +26,17 @@ EXP-20261012-J413-027 narrows a confirmed stationary ConnectAll entry marker wit
 The Setup selector now connects only non-discoverable xHCI roots registered by the J413 USB bring-up driver, which registers USB1 only after checked DART/core initialization. It uses standard recursive `ConnectController` so the bridge, host, bus and storage descendants still bind normally. It does not call global ConnectAll, reconnect default consoles or run a global DXE dispatch loop. Existing readable filesystems are scanned as before and actual USB connection status is logged even on failure. The earlier EXP-026/027 global connection diagnostics remain historical evidence, not the current path. Internal NVMe is not forcibly connected for logging; if its writable anchored filesystem is absent, persistence remains unavailable. This removes an unnecessary global dependency from external Setup boot; physical resolution of the reported hang remains unverified.
 
 Contract: [UEFI ConnectController, recursive child connection](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-connectcontroller). Source: pinned NonDiscoverableDeviceRegistrationLib and AppleUsbTypeCBringupDxe. No unrelated storage driver, security check or Setup prerequisite is bypassed.
+
+## USB checkpoint file
+
+The USB diagnostic build first looks for an existing `J413Setup/J413USB.LOG`
+on a writable USB-backed filesystem. The file must be exactly 16 KiB and is
+overwritten with the current phase snapshot. The firmware never creates the
+USB log file. If there is no eligible file, it can still use the anchored
+internal ESP described above. If USB fails before publishing a Simple File
+System handle, use the last visible firmware line.
+
+The check uses the same USB I/O ancestry rule as the Setup selector. The
+current firmware profile registers only controller USB1. On macOS, `ioreg -p
+IOUSB -w0` can show whether the SSD is under `AppleT8112USBXHCI@01000000`
+(USB1). macOS seeing the disk under USB1 does not establish UEFI enumeration.

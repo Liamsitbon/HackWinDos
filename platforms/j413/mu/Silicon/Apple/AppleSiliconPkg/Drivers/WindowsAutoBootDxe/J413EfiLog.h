@@ -37,7 +37,34 @@ STATIC BOOLEAN J413IsNvmeFs(EFI_HANDLE Handle)
   return FALSE;
 }
 
-STATIC EFI_STATUS J413SaveLog(VOID)
+STATIC BOOLEAN J413IsUsbFs(EFI_HANDLE Handle)
+{
+  EFI_DEVICE_PATH_PROTOCOL *Path = DevicePathFromHandle(Handle);
+  EFI_HANDLE Usb = NULL;
+
+  return Path != NULL &&
+         !EFI_ERROR(gBS->LocateDevicePath(&gEfiUsbIoProtocolGuid, &Path, &Usb));
+}
+
+// A USB log is opt-in. The host places a fixed-size file on the Setup volume.
+STATIC EFI_STATUS J413OpenUsbLog(EFI_FILE_PROTOCOL *Root, EFI_FILE_PROTOCOL **Log)
+{
+  UINT64 Length;
+  EFI_STATUS Status;
+
+  Status = Root->Open(Root, Log, L"\\J413Setup\\J413USB.LOG",
+                      EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (EFI_ERROR(Status)) return Status;
+  Status = (*Log)->SetPosition(*Log, MAX_UINT64);
+  if (!EFI_ERROR(Status)) Status = (*Log)->GetPosition(*Log, &Length);
+  if (EFI_ERROR(Status) || Length != sizeof(mJ413Log)) {
+    (*Log)->Close(*Log);
+    return EFI_NOT_FOUND;
+  }
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS J413SaveLog(BOOLEAN UsbOnly)
 {
   EFI_HANDLE *Handles = NULL;
   UINTN Count = 0;
@@ -50,7 +77,7 @@ STATIC EFI_STATUS J413SaveLog(VOID)
     EFI_BLOCK_IO_PROTOCOL *BlockIo = NULL;
     EFI_FILE_PROTOCOL *Root = NULL, *Anchor = NULL, *Log = NULL;
     UINTN Bytes = sizeof(mJ413Log);
-    if (!J413IsNvmeFs(Handles[Index])) continue;
+    if (UsbOnly ? !J413IsUsbFs(Handles[Index]) : !J413IsNvmeFs(Handles[Index])) continue;
     Status = gBS->HandleProtocol(Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo);
     if (EFI_ERROR(Status) || BlockIo == NULL || BlockIo->Media == NULL ||
         !BlockIo->Media->MediaPresent || BlockIo->Media->ReadOnly) continue;
@@ -58,11 +85,16 @@ STATIC EFI_STATUS J413SaveLog(VOID)
     if (EFI_ERROR(Status) || Fs == NULL) continue;
     Status = Fs->OpenVolume(Fs, &Root);
     if (EFI_ERROR(Status)) continue;
-    Status = Root->Open(Root, &Anchor, L"\\m1n1\\boot.bin", EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(Status)) { Root->Close(Root); continue; }
-    Anchor->Close(Anchor);
-    Status = Root->Open(Root, &Log, L"\\m1n1\\j413uefi.log",
-                       EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+    if (UsbOnly) {
+      Status = J413OpenUsbLog(Root, &Log);
+      if (EFI_ERROR(Status)) { Root->Close(Root); continue; }
+    } else {
+      Status = Root->Open(Root, &Anchor, L"\\m1n1\\boot.bin", EFI_FILE_MODE_READ, 0);
+      if (EFI_ERROR(Status)) { Root->Close(Root); continue; }
+      Anchor->Close(Anchor);
+      Status = Root->Open(Root, &Log, L"\\m1n1\\j413uefi.log",
+                         EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+    }
     if (!EFI_ERROR(Status)) {
       Status = Log->SetPosition(Log, 0);
       if (!EFI_ERROR(Status)) Status = Log->Write(Log, &Bytes, mJ413Log);
@@ -72,7 +104,7 @@ STATIC EFI_STATUS J413SaveLog(VOID)
     }
     Root->Close(Root);
     Result = Status;
-    // Never select a second anchored internal filesystem after a write attempt.
+    // Attempt at most one write per destination class.
     break;
   }
   FreePool(Handles);
@@ -82,10 +114,17 @@ STATIC EFI_STATUS J413SaveLog(VOID)
 STATIC VOID J413Checkpoint(CONST CHAR8 *Label, EFI_STATUS Status)
 {
   EFI_STATUS Saved;
+  BOOLEAN Usb = TRUE;
+
   J413LogStatus(Label, Status);
-  Saved = J413SaveLog();
+  Saved = J413SaveLog(TRUE);
+  if (Saved == EFI_NOT_FOUND) {
+    Usb = FALSE;
+    Saved = J413SaveLog(FALSE);
+  }
   if (gST->ConOut != NULL) {
     if (EFI_ERROR(Saved)) Print(L"UEFI BOOT: phase log not saved: %r\r\n", Saved);
+    else if (Usb) Print(L"UEFI BOOT: phase log saved to Setup USB \\J413Setup\\J413USB.LOG\r\n");
     else Print(L"UEFI BOOT: phase log saved to internal ESP \\m1n1\\j413uefi.log\r\n");
   }
 }

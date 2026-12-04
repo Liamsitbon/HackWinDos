@@ -26,6 +26,7 @@ class EfiLogTests(unittest.TestCase):
 #define EFI_FILE_MODE_READ 1
 #define EFI_FILE_MODE_WRITE 2
 #define EFI_FILE_MODE_CREATE 4
+#define MAX_UINT64 UINT64_MAX
 #define MESSAGING_DEVICE_PATH 3
 #define MSG_NVME_NAMESPACE_DP 23
 typedef int EFI_STATUS;typedef int BOOLEAN;typedef size_t UINTN;typedef uint64_t UINT64;typedef char CHAR8;typedef void *EFI_HANDLE;
@@ -40,40 +41,56 @@ static EFI_DEVICE_PATH_PROTOCOL *DevicePathFromHandle(EFI_HANDLE h){return &path
 static UINTN AsciiSPrint(char *out,size_t size,const char *fmt,...){va_list ap;va_start(ap,fmt);const char *label=va_arg(ap,const char*);int n;
  if(strstr(fmt,"%Lu"))n=snprintf(out,size,"%s = %llu",label,(unsigned long long)va_arg(ap,UINT64));else n=snprintf(out,size,"%s: %d\r\n",label,va_arg(ap,int));va_end(ap);return n<0?0:((size_t)n<size?(size_t)n:size-1);}
 struct File;typedef struct File EFI_FILE_PROTOCOL;
-struct File {EFI_STATUS(*Open)(EFI_FILE_PROTOCOL*,EFI_FILE_PROTOCOL**,const wchar_t*,int,int);EFI_STATUS(*Close)(EFI_FILE_PROTOCOL*);EFI_STATUS(*SetPosition)(EFI_FILE_PROTOCOL*,UINT64);EFI_STATUS(*Write)(EFI_FILE_PROTOCOL*,UINTN*,void*);EFI_STATUS(*Flush)(EFI_FILE_PROTOCOL*);};
+struct File {EFI_STATUS(*Open)(EFI_FILE_PROTOCOL*,EFI_FILE_PROTOCOL**,const wchar_t*,int,int);EFI_STATUS(*Close)(EFI_FILE_PROTOCOL*);EFI_STATUS(*SetPosition)(EFI_FILE_PROTOCOL*,UINT64);EFI_STATUS(*GetPosition)(EFI_FILE_PROTOCOL*,UINT64*);EFI_STATUS(*Write)(EFI_FILE_PROTOCOL*,UINTN*,void*);EFI_STATUS(*Flush)(EFI_FILE_PROTOCOL*);};
 struct Fs;typedef struct Fs EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;struct Fs {EFI_STATUS(*OpenVolume)(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL*,EFI_FILE_PROTOCOL**);};
 static EFI_FILE_PROTOCOL root,anchor,logfile;
-static int opens,closes,writes,flushes,short_write,write_error,flush_error,anchor_error,position_error,create_error,locate_error,saved_print;
+static int opens,closes,writes,flushes,short_write,write_error,flush_error,anchor_error,position_error,create_error,locate_error,saved_print,usb_present,usb_opens;
+static UINT64 usb_length;
 static MEDIA media[3]={{1,0},{1,1},{1,0}};static EFI_BLOCK_IO_PROTOCOL block[3];static EFI_SIMPLE_FILE_SYSTEM_PROTOCOL fs;
-static int gEfiSimpleFileSystemProtocolGuid,gEfiBlockIoProtocolGuid;
+static int gEfiSimpleFileSystemProtocolGuid,gEfiBlockIoProtocolGuid,gEfiUsbIoProtocolGuid;
 static EFI_STATUS close_file(EFI_FILE_PROTOCOL*p){(void)p;closes++;return 0;}
 static EFI_STATUS open_file(EFI_FILE_PROTOCOL*r,EFI_FILE_PROTOCOL**out,const wchar_t*name,int mode,int attr){assert(r==&root&&!attr);opens++;
+ if(!wcscmp(name,L"\\J413Setup\\J413USB.LOG")){assert(mode==3);usb_opens++;if(!usb_present)return 1;*out=&logfile;return 0;}
  if(!wcscmp(name,L"\\m1n1\\boot.bin")){assert(mode==1);if(anchor_error)return 1;*out=&anchor;}else{assert(!wcscmp(name,L"\\m1n1\\j413uefi.log")&&mode==7);if(create_error)return 2;*out=&logfile;}return 0;}
-static EFI_STATUS position(EFI_FILE_PROTOCOL*p,UINT64 off){assert(p==&logfile&&off==0);return position_error;}
+static EFI_STATUS position(EFI_FILE_PROTOCOL*p,UINT64 off){assert(p==&logfile&&(off==0||off==MAX_UINT64));return position_error;}
+static EFI_STATUS get_position(EFI_FILE_PROTOCOL*p,UINT64*n){assert(p==&logfile);*n=usb_length;return 0;}
 static EFI_STATUS write_file(EFI_FILE_PROTOCOL*p,UINTN*n,void*data){assert(p==&logfile&&*n==16384&&data);assert(((char*)data)[16383]==0);writes++;if(short_write)(*n)--;return write_error;}
 static EFI_STATUS flush(EFI_FILE_PROTOCOL*p){assert(p==&logfile);flushes++;return flush_error;}
 static EFI_STATUS open_volume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL*f,EFI_FILE_PROTOCOL**out){assert(f==&fs);*out=&root;return 0;}
 static EFI_STATUS locate(int t,int*g,void*k,UINTN*n,EFI_HANDLE**out){(void)t;(void)g;(void)k;if(locate_error)return 1;*n=3;*out=malloc(3*sizeof(EFI_HANDLE));for(int i=0;i<3;i++)(*out)[i]=(void*)(uintptr_t)(i+1);return 0;}
 static EFI_STATUS protocol(EFI_HANDLE h,int*g,void**out){int i=(uintptr_t)h-1;*out=g==&gEfiBlockIoProtocolGuid?(void*)&block[i]:(void*)&fs;return 0;}
-static struct {EFI_STATUS(*LocateHandleBuffer)(int,int*,void*,UINTN*,EFI_HANDLE**);EFI_STATUS(*HandleProtocol)(EFI_HANDLE,int*,void**);} services={locate,protocol};
+static EFI_STATUS locate_usb(int*g,EFI_DEVICE_PATH_PROTOCOL**p,EFI_HANDLE*h){
+ assert(g==&gEfiUsbIoProtocolGuid);
+ if(*p!=&paths[0])return 1;
+ *h=(EFI_HANDLE)1;*p=&end;return 0;
+}
+static struct {EFI_STATUS(*LocateHandleBuffer)(int,int*,void*,UINTN*,EFI_HANDLE**);EFI_STATUS(*HandleProtocol)(EFI_HANDLE,int*,void**);EFI_STATUS(*LocateDevicePath)(int*,EFI_DEVICE_PATH_PROTOCOL**,EFI_HANDLE*);} services={locate,protocol,locate_usb};
 #define gBS (&services)
 static struct {void*ConOut;} table={(void*)1};
 #define gST (&table)
 static void FreePool(void*p){free(p);}
 static int Print(const wchar_t*s,...){if(wcsstr(s,L"phase log saved"))saved_print++;return 0;}
 #include "J413EfiLog.h"
-static void reset(void){opens=closes=writes=flushes=short_write=write_error=flush_error=anchor_error=position_error=create_error=locate_error=saved_print=0;}
-int main(void){for(int i=0;i<3;i++)block[i].Media=&media[i];root.Open=open_file;root.Close=anchor.Close=logfile.Close=close_file;logfile.SetPosition=position;logfile.Write=write_file;logfile.Flush=flush;fs.OpenVolume=open_volume;
+static void reset(void){opens=closes=writes=flushes=short_write=write_error=flush_error=anchor_error=position_error=create_error=locate_error=saved_print=usb_present=usb_opens=0;usb_length=16384;media[0].ReadOnly=0;}
+int main(void){for(int i=0;i<3;i++)block[i].Media=&media[i];root.Open=open_file;root.Close=anchor.Close=logfile.Close=close_file;logfile.SetPosition=position;logfile.GetPosition=get_position;logfile.Write=write_file;logfile.Flush=flush;fs.OpenVolume=open_volume;
  J413LogCount("handles",3);for(int i=0;i<3000;i++)J413LogStatus("test",2);assert(mJ413LogUsed<=16383&&mJ413Log[16383]==0);
- reset();assert(J413SaveLog()==0&&writes==1&&flushes==1&&closes==3&&opens==2);
- reset();short_write=1;assert(J413SaveLog()==2&&flushes==0&&closes==3);
- reset();write_error=2;assert(J413SaveLog()==2&&flushes==0&&closes==3);
- reset();flush_error=2;assert(J413SaveLog()==2&&closes==3);
- reset();anchor_error=1;assert(J413SaveLog()==1&&writes==0&&closes==1);
- reset();create_error=2;assert(J413SaveLog()==2&&writes==0&&closes==2);
- reset();position_error=2;assert(J413SaveLog()==2&&writes==0&&closes==3);
- reset();locate_error=1;assert(J413SaveLog()==1&&opens==0);
- reset();J413Checkpoint("checkpoint",0);assert(saved_print==1&&writes==1);return 0;}
+ reset();assert(J413SaveLog(FALSE)==0&&writes==1&&flushes==1&&closes==3&&opens==2);
+ reset();short_write=1;assert(J413SaveLog(FALSE)==2&&flushes==0&&closes==3);
+ reset();write_error=2;assert(J413SaveLog(FALSE)==2&&flushes==0&&closes==3);
+ reset();flush_error=2;assert(J413SaveLog(FALSE)==2&&closes==3);
+ reset();anchor_error=1;assert(J413SaveLog(FALSE)==1&&writes==0&&closes==1);
+ reset();create_error=2;assert(J413SaveLog(FALSE)==2&&writes==0&&closes==2);
+ reset();position_error=2;assert(J413SaveLog(FALSE)==2&&writes==0&&closes==3);
+ reset();locate_error=1;assert(J413SaveLog(FALSE)==1&&opens==0);
+ reset();assert(J413SaveLog(TRUE)==1&&usb_opens==1&&writes==0);
+ reset();usb_present=1;assert(J413SaveLog(TRUE)==0&&opens==1&&writes==1&&flushes==1);
+ reset();usb_present=1;usb_length=16383;assert(J413SaveLog(TRUE)==1&&writes==0&&closes==2);
+ reset();usb_present=1;media[0].ReadOnly=1;assert(J413SaveLog(TRUE)==1&&usb_opens==0);
+ reset();J413Checkpoint("fallback",0);assert(saved_print==1&&writes==1&&opens==3);
+ reset();usb_present=1;J413Checkpoint("usb",0);assert(saved_print==1&&writes==1&&opens==1);
+ reset();usb_present=1;write_error=2;J413Checkpoint("failed USB write",0);
+ assert(saved_print==0&&writes==1&&opens==1);
+ return 0;}
 '''
   with tempfile.TemporaryDirectory() as d:
    p=Path(d);(p/'Library').mkdir()
