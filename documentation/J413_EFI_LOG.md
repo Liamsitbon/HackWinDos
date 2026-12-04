@@ -171,3 +171,15 @@ stage checkpoints, USB1 samples and EFI selection results. The full copied
 report is still saved under `.local/efi-logs/latest.log`. To summarize that
 copy without another privileged raw read, use
 `python3 tools/read_efi_log.py .local/efi-logs/latest.log --from-report --summary`.
+
+
+### Matching a saved log to a built image (EXP-081)
+
+The short report now retains the bootstrap compressed and inner sizes and the
+loader's manifest line. Compare both with the candidate or recovery image
+when an older payload may still be installed. Size matches are diagnostic
+fingerprints. A verified file SHA-256 remains the exact identity proof.
+The recorded attempt reported outer compressed size 0x12964c, matching the
+EXP-077 build among the three local candidates. The EXP-078 and EXP-079
+builds both report 0x129730. The second Type-C sample was introduced in
+EXP-078. Record the actual installed hash when attributing a new boot.

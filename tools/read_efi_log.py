@@ -90,6 +90,7 @@ def summarize_report(report):
     stage = None
     stages = {f'--- {name} ---' for name in STAGES}
     markers = (
+        'BOOTSTRAP_VALIDATE ', 'Standalone: image valid ',
         'USB1 Type-C ', 'USB1 PIPE selection:', 'USB1: preboot host PHY',
         'USB link summary:', 'USB root ports connected', 'USB-backed Block I/O handles',
         'USB-backed Simple File System handles', 'USB ARM64 selection result',

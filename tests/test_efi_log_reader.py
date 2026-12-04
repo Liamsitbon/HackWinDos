@@ -33,8 +33,10 @@ class SummaryTests(unittest.TestCase):
  def test_extracts_both_type_c_samples_without_treating_missing_efi_as_a_hang(self):
   from tools.read_efi_log import summarize_report
   report = (
-      "--- bootstrap ---\nchainload prepared (counter 1)\nMMU: noise\n\n"
+      "--- bootstrap ---\nchainload prepared (counter 1)\nMMU: noise\n"
+      "BOOTSTRAP_VALIDATE compressed=0x12964c inner=0x24d084 flags=0x1\n\n"
       "--- loader ---\nbefore hypervisor initialization (counter 2)\n"
+      "Standalone: image valid layout=1 compressed=0x105084 firmware=0x1d88000\n"
       "USB1 Type-C after HPM powerup: attached=0\n"
       "USB1 Type-C before hypervisor handoff: attached=1\n"
       "tps6598x: SSPS completion timed out\n"
